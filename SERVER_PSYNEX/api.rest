@@ -814,21 +814,21 @@ POST {{baseUrl}}/api/psicologo/finanzas/reclamos
 Content-Type: application/json
 
 {
-  "motivo": "Pago incompleto",
-  "descripcion": "La transferencia de la semana pasada llegó incompleta.",
-  "pagoId": null
+  "email": "psynex.2025.ye@gmail.com",
+  "password": "Psynex.2026.ye.2028"
 }
 
-# ---------- 4.8 Ofertas laborales y postulaciones (NUEVO) ----------
+### 2. Estadísticas de los últimos 6 meses (debe dar 200)
+GET http://localhost:8001/estadisticas?meses=6
+Authorization: Bearer {{loginAdmin.response.body.$.token}}
 
-### Ofertas activas de empresas verificadas
-GET {{baseUrl}}/api/psicologo/ofertas?modalidad=todas&pagina=1
+### 3. Otros períodos válidos (3 y 12)
+GET http://localhost:8001/estadisticas?meses=3
+Authorization: Bearer {{loginAdmin.response.body.$.token}}
 
-### Buscar
-GET {{baseUrl}}/api/psicologo/ofertas?busqueda=psic&modalidad=Virtual
-
-### Detalle de una oferta
-GET {{baseUrl}}/api/psicologo/ofertas/{{ofertaId}}
+###
+GET http://localhost:8001/estadisticas?meses=12
+Authorization: Bearer {{loginAdmin.response.body.$.token}}
 
 ### Postularme (requiere psicólogo verificado; si no, 403)
 POST {{baseUrl}}/api/psicologo/ofertas/{{ofertaId}}/postular
@@ -968,18 +968,6 @@ GET {{baseUrl}}/api/explorar/cuestionarios
 # @name cuestionarioPublico
 GET {{baseUrl}}/api/explorar/cuestionarios/{{explorarCuestionarios.response.body.$.cuestionarios[0].id}}
 
-### 6.15 Enviar respuestas y ver el resultado
-# Debes enviar UNA respuesta por cada pregunta del 6.14 (aquí solo va la
-# primera como ejemplo: con eso responde 400 "Responde todas las preguntas").
-# Si tienes sesión de PACIENTE el resultado se guarda en tu historial.
-POST {{baseUrl}}/api/explorar/cuestionarios/{{explorarCuestionarios.response.body.$.cuestionarios[0].id}}/resultado
-Content-Type: application/json
-
-{
-  "respuestas": [
-    {
-      "preguntaId": "{{cuestionarioPublico.response.body.$.cuestionario.preguntas[0].id}}",
-      "opcionId": "{{cuestionarioPublico.response.body.$.cuestionario.preguntas[0].opciones[0].id}}"
-    }
-  ]
-}
+### 4. Detalle de una cita
+GET {{baseUrl}}/api/admin/citas/2cc19a4d-af97-4a26-bf56-6ce76171fe68
+Authorization: Bearer {{loginAdmin.response.body.token}}
