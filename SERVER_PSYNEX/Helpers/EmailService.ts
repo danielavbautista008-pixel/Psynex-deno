@@ -1,4 +1,5 @@
 import { nodemailer } from "../Dependencies/dependencias.ts";
+import { Buffer } from "node:buffer"; // cambio: adjuntar el comprobante de pago
 
 // =====================================================
 // 1. TRANSPORTER
@@ -504,6 +505,31 @@ export const EmailService = {
     });
   },
 
+  // ---------- cambio: VERIFICAR CORREO ----------
+  async enviarVerificacionCorreo(datos: { to: string; nombre: string; enlace: string }) {
+    const { transporter, user } = obtenerTransporter();
+    const html = plantillaHtmlBase(
+      "Verifica tu correo",
+      `
+      <h1 style="margin:0 0 16px 0;font-size:20px;font-weight:600;color:#2c2a26;">Confirma tu correo</h1>
+      <p style="margin:0 0 12px 0;">
+        Hola <strong>${escaparHtml(primerNombre(datos.nombre))}</strong>, para proteger tu cuenta de Psynex
+        confirma que este correo es tuyo.
+      </p>
+      <div style="text-align:center;margin:28px 0;">
+        <a href="${datos.enlace}" style="${btn}">Verificar mi correo</a>
+      </div>
+      <p style="margin:0;font-size:14px;color:#5c574f;">El enlace sirve por 7 días. Si no creaste una cuenta en Psynex, ignora este mensaje.</p>
+      `,
+    );
+    return await transporter.sendMail({
+      from: `"Psynex Seguridad" <${user}>`,
+      to: datos.to,
+      subject: "Verifica tu correo - Psynex",
+      html,
+    });
+  },
+
   // ---------- 7. CONTRASEÑA CAMBIADA (aviso de seguridad) ----------
   async enviarPasswordCambiada(datos: { to: string; nombre: string }) {
     const { transporter, user } = obtenerTransporter();
@@ -586,6 +612,138 @@ export const EmailService = {
 
     return await transporter.sendMail({
       from: `"Psynex Administración" <${user}>`,
+      to: datos.to,
+      subject: `${datos.titulo} - Psynex`,
+      html,
+    });
+  },
+
+  // ---------- cambio: PAGO AL PSICÓLOGO (con el comprobante adjunto) ----------
+  async enviarComprobantePago(datos: {
+    to: string;
+    nombre: string;
+    total: number;
+    citas: number;
+    numero?: string;
+    cuenta: string;
+    adjunto: { nombre: string; contenido: Uint8Array; tipo: string };
+  }) {
+    const { transporter, user } = obtenerTransporter();
+    const valor = `$${Math.round(datos.total).toLocaleString("es-CO")}`;
+    const html = plantillaHtmlBase(
+      "Te pagamos",
+      `
+      <h1 style="margin:0 0 16px 0;font-size:20px;font-weight:600;color:#2c2a26;">Recibiste un pago de Psynex</h1>
+      <p style="margin:0 0 12px 0;">
+        Hola <strong>${escaparHtml(primerNombre(datos.nombre))}</strong>, te pagamos <strong>${valor}</strong>
+        por ${datos.citas} ${datos.citas === 1 ? "cita realizada" : "citas realizadas"}.
+      </p>
+      <div style="${caja}">
+        <p style="margin:6px 0;"><strong>Cuenta:</strong> ${escaparHtml(datos.cuenta)}</p>
+        ${datos.numero ? `<p style="margin:6px 0;"><strong>Comprobante N.º:</strong> ${escaparHtml(datos.numero)}</p>` : ""}
+      </div>
+      <p style="margin:12px 0 0;">Adjuntamos el comprobante de la transferencia. También lo encuentras en <strong>Finanzas</strong>.</p>
+      <div style="text-align:center;margin:28px 0 8px;">
+        <a href="${obtenerFrontendUrl()}/Psicologos/Finanzas" style="${btn}">Ver mis finanzas</a>
+      </div>
+      `,
+    );
+    return await transporter.sendMail({
+      from: `"Psynex" <${user}>`,
+      to: datos.to,
+      subject: `Te pagamos ${valor} - Psynex`,
+      html,
+      attachments: [{ filename: datos.adjunto.nombre, content: Buffer.from(datos.adjunto.contenido), contentType: datos.adjunto.tipo }],
+    });
+  },
+
+  // ---------- cambio: CITA REAGENDADA (RF-077) ----------
+  async enviarCitaReagendada(datos: {
+    to: string;
+    nombre: string;
+    psicologo: string;
+    fechaAntes: string;
+    fechaNueva: string;
+    modalidad: string;
+    motivo?: string;
+  }) {
+    const { transporter, user } = obtenerTransporter();
+    const html = plantillaHtmlBase(
+      "Tu cita cambió de hora",
+      `
+      <h1 style="margin:0 0 16px 0;font-size:20px;font-weight:600;color:#2c2a26;">
+        Tu cita cambió de fecha
+      </h1>
+      <p style="margin:0 0 12px 0;">
+        Hola <strong>${escaparHtml(primerNombre(datos.nombre))}</strong>, ${escaparHtml(datos.psicologo)} reagendó tu cita.
+      </p>
+      <div style="${caja}">
+        <p style="margin:6px 0;"><strong>Antes:</strong> <span style="text-decoration:line-through;">${escaparHtml(datos.fechaAntes)}</span></p>
+        <p style="margin:6px 0;"><strong>Ahora:</strong> ${escaparHtml(datos.fechaNueva)}</p>
+        <p style="margin:6px 0;"><strong>Modalidad:</strong> ${escaparHtml(datos.modalidad)}</p>
+      </div>
+      ${datos.motivo ? `<p style="margin:0 0 12px 0;"><strong>Motivo:</strong> ${escaparHtml(datos.motivo)}</p>` : ""}
+      <p style="margin:0 0 8px 0;font-size:14px;color:#5c574f;">
+        Si la nueva hora no te sirve, puedes cancelarla o escribirle a tu psicólogo desde Psynex.
+      </p>
+      <div style="text-align:center;margin:28px 0 8px 0;">
+        <a href="${obtenerFrontendUrl()}/Paciente/Citas" style="${btn}">Ver mis citas</a>
+      </div>
+      `,
+    );
+    return await transporter.sendMail({
+      from: `"Psynex Citas" <${user}>`,
+      to: datos.to,
+      subject: "Tu cita fue reagendada - Psynex",
+      html,
+    });
+  },
+
+  // ---------- cambio: ENTREVISTAS (empresa <-> psicólogo) ----------
+  // Agendada, cancelada o calificada. Lo que escribe la empresa (mensaje,
+  // motivo, comentario) se escapa antes de ponerlo en el HTML.
+  async enviarAvisoEntrevista(datos: {
+    to: string;
+    nombre: string;
+    titulo: string;
+    mensaje: string;
+    ruta: string;
+    boton?: string;
+    detalles?: [string, string][];
+    nota?: string; // mensaje de la empresa, motivo o comentario
+    notaTitulo?: string;
+  }) {
+    const { transporter, user } = obtenerTransporter();
+
+    const filas = (datos.detalles ?? [])
+      .filter(([, v]) => v)
+      .map(([k, v]) => `<p style="margin:6px 0;"><strong>${escaparHtml(k)}:</strong> ${escaparHtml(v)}</p>`)
+      .join("");
+
+    const html = plantillaHtmlBase(
+      datos.titulo,
+      `
+      <h1 style="margin:0 0 16px 0;font-size:20px;font-weight:600;color:#2c2a26;">
+        ${escaparHtml(datos.titulo)}
+      </h1>
+      <p style="margin:0 0 12px 0;">
+        Hola <strong>${escaparHtml(primerNombre(datos.nombre))}</strong>, ${escaparHtml(datos.mensaje)}
+      </p>
+      ${filas ? `<div style="${caja}">${filas}</div>` : ""}
+      ${
+        datos.nota
+          ? `<p style="margin:0 0 6px 0;font-weight:600;">${escaparHtml(datos.notaTitulo ?? "Mensaje")}:</p>
+             <p style="margin:0 0 12px 0;padding:10px 14px;border-left:3px solid #4A6B5D;background:#F4F7F5;">${escaparHtml(datos.nota)}</p>`
+          : ""
+      }
+      <div style="text-align:center;margin:28px 0 8px;">
+        <a href="${obtenerFrontendUrl()}${datos.ruta}" style="${btn}">${escaparHtml(datos.boton ?? "Ver mis entrevistas")}</a>
+      </div>
+      `,
+    );
+
+    return await transporter.sendMail({
+      from: `"Psynex Empleo" <${user}>`,
       to: datos.to,
       subject: `${datos.titulo} - Psynex`,
       html,

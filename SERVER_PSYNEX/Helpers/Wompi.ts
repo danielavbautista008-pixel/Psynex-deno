@@ -75,11 +75,49 @@ export async function urlCheckout(datos: {
     "amount-in-cents": String(datos.centavos),
     "reference": datos.referencia,
     "signature:integrity": firma,
-    "redirect-url": `${c.frontend}/Paciente/PagoResultado`,
   });
+  // cambio: en localhost no se manda la dirección de regreso (Wompi la rechaza con 403)
+  if (!esLocal(c.frontend)) params.set("redirect-url", `${c.frontend}/Paciente/PagoResultado`);
   if (datos.email) params.set("customer-data:email", datos.email);
   if (datos.nombre) params.set("customer-data:full-name", datos.nombre);
   return `${CHECKOUT_URL}?${params.toString()}`;
+}
+
+// cambio: datos para el WIDGET de Wompi (el pago se abre como ventana
+// emergente encima de Psynex, sin salir de la página).
+// En localhost no se manda la dirección de regreso: Wompi no acepta
+// "localhost" y bloquea la página (error 403). Con tarjeta y Nequi no hace
+// falta: el widget avisa a Psynex apenas termina el pago.
+export interface WidgetWompi {
+  publicKey: string;
+  currency: string;
+  amountInCents: number;
+  reference: string;
+  signature: string;
+  redirectUrl: string | null;
+  email?: string;
+  nombre?: string;
+}
+
+export const esLocal = (url: string) => /\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(url);
+
+export async function datosWidget(datos: {
+  referencia: string;
+  centavos: number;
+  email?: string;
+  nombre?: string;
+}): Promise<WidgetWompi> {
+  const c = configWompi();
+  return {
+    publicKey: c.publicKey,
+    currency: MONEDA,
+    amountInCents: datos.centavos,
+    reference: datos.referencia,
+    signature: await sha256(`${datos.referencia}${datos.centavos}${MONEDA}${c.integridad}`),
+    redirectUrl: esLocal(c.frontend) ? null : `${c.frontend}/Paciente/PagoResultado`,
+    email: datos.email,
+    nombre: datos.nombre,
+  };
 }
 
 export interface TransaccionWompi {
@@ -121,13 +159,39 @@ export async function eventoValido(evento: Record<string, unknown>): Promise<boo
 }
 
 // Nombre del método de pago como está en la tabla metodospago
+// cambio: se agregaron los demás métodos que ofrece Wompi (QR, corresponsal, etc.)
+export const METODOS_WOMPI: Record<string, string> = {
+  CARD: "Tarjeta de crédito / débito",
+  PSE: "PSE",
+  NEQUI: "Nequi",
+  DAVIPLATA: "Daviplata",
+  BANCOLOMBIA_TRANSFER: "Transferencia bancaria",
+  BANCOLOMBIA_QR: "QR Bancolombia",
+  BANCOLOMBIA_COLLECT: "Corresponsal Bancolombia (efectivo)",
+  BANCOLOMBIA_BNPL: "Compra ahora, paga después (Bancolombia)",
+  SU_PLUS: "SU+ Pay",
+  PCOL: "Puntos Colombia",
+};
+
 export function metodoDesdeWompi(tipo?: string): string | null {
-  switch ((tipo ?? "").toUpperCase()) {
-    case "CARD": return "Tarjeta de crédito / débito";
-    case "PSE": return "PSE";
-    case "NEQUI": return "Nequi";
-    case "DAVIPLATA": return "Daviplata";
-    case "BANCOLOMBIA_TRANSFER": return "Transferencia bancaria";
-    default: return null;
+  return METODOS_WOMPI[(tipo ?? "").toUpperCase()] ?? null;
+}
+
+// cambio: métodos que el comercio tiene ACTIVOS en Wompi (los que ve el paciente
+// en el checkout). Wompi los devuelve en GET /merchants/{llave pública}.
+// null = no se pudo consultar (sin llaves o sin internet).
+export async function metodosActivosEnWompi(): Promise<string[] | null> {
+  const c = configWompi();
+  if (!c.publicKey) return null;
+  try {
+    const r = await fetch(`${c.api}/merchants/${c.publicKey}`, { signal: AbortSignal.timeout(8000) });
+    if (!r.ok) return null;
+    const d = await r.json();
+    const lista = d?.data?.accepted_payment_methods;
+    return Array.isArray(lista) ? lista.map((x: unknown) => String(x).toUpperCase()) : null;
+  } catch {
+    return null;
   }
 }
+
+export const entornoWompi = () => (configWompi().publicKey.startsWith("pub_prod_") ? "produccion" : "pruebas");

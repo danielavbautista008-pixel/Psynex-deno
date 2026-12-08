@@ -101,6 +101,10 @@ export const AgendaPsicologoModel = {
           c.tiposConsulta.join(","),
         ],
       );
+      // cambio: la modalidad del perfil se toma de aquí (antes se editaba en dos lugares
+      // y podían quedar distintas). Las dos marcadas = "Ambas".
+      const modalidadPerfil = c.modalidades.length >= 2 ? "Ambas" : (c.modalidades[0] ?? "Virtual");
+      await conn.execute(`UPDATE perfilpsicologo SET Modalidad = ? WHERE PerfilId = ?`, [modalidadPerfil, perfilId]);
     });
   },
 };

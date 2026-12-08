@@ -7,6 +7,10 @@ import {
 import { PacientesPsicologoModel } from "../../Model/Psicologo/PacientesPsicologoModel.ts";
 import { esPacienteDelPsicologo } from "../../Helpers/PsicologoAuth.ts";
 import { leerBody, erroresZod, responderError } from "../../Helpers/Peticion.ts";
+// cambio: diario compartido + consentimiento informado
+import { conexion } from "../../Model/conexion.ts";
+import { RegistroEmocionalModel } from "../../Model/Paciente/RegistroEmocionalModel.ts";
+import { ConsentimientoModel } from "../../Model/Consentimiento/ConsentimientoModel.ts";
 
 const perfilId = (ctx: Context) => String(ctx.state.perfilPsicologo.PerfilId);
 const usuarioPsicologoId = (ctx: Context) => String(ctx.state.perfilPsicologo.UsuarioId);
@@ -50,6 +54,23 @@ export const PacientesPsicologoController = {
     } catch (e) {
       console.error(e);
       responderError(ctx, 500, "Error al obtener el historial");
+    }
+  },
+
+  // cambio: GET /api/psicologo/pacientes/:pacienteId/diario
+  // Diario de ánimo que el paciente DECIDIÓ compartir (últimos 90 días) +
+  // fecha en que aceptó el consentimiento informado con este psicólogo.
+  async diario(ctx: RouterContext<string>) {
+    try {
+      const pacienteId = await pacientePermitido(ctx);
+      if (!pacienteId) return;
+      const registros = await RegistroEmocionalModel.compartidosDe(pacienteId);
+      const [u] = await conexion.query(`SELECT UsuarioId FROM perfilpaciente WHERE PerfiluId = ? LIMIT 1`, [pacienteId]) as { UsuarioId: string }[];
+      const consentimiento = u ? await ConsentimientoModel.fecha(u.UsuarioId, perfilId(ctx)).catch(() => null) : null;
+      ctx.response.body = { ok: true, registros, consentimiento };
+    } catch (e) {
+      console.error(e);
+      responderError(ctx, 500, "Error al obtener el diario");
     }
   },
 

@@ -8,6 +8,9 @@ import {
 } from "../../Validators/Explorar/ExplorarValidator.ts";
 import { PsicologosExplorarModel } from "../../Model/Explorar/PsicologosExplorarModel.ts";
 import { erroresZod, leerBody, responderError } from "../../Helpers/Peticion.ts";
+import { ConsentimientoModel } from "../../Model/Consentimiento/ConsentimientoModel.ts"; // cambio: consentimiento informado
+import { ipDe } from "../../Helpers/LimiteIntentos.ts";
+import { ListaEspera } from "../../Helpers/ListaEspera.ts"; // cambio: lista de espera
 
 const esUuid = (v: string | undefined) =>
   !!v && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
@@ -78,6 +81,17 @@ export const PsicologosExplorarController = {
     const v = agendarCitaSchema.safeParse(await leerBody(ctx));
     if (!v.success) return responderError(ctx, 400, erroresZod(v.error));
     try {
+      // cambio: CONSENTIMIENTO INFORMADO antes de la primera cita con este psicólogo.
+      // Si no lo ha aceptado, se responde 428 y el frontend le muestra el texto.
+      const pacienteId = String(ctx.state.usuario.id);
+      if (!(await ConsentimientoModel.tiene(pacienteId, ctx.params.id!))) {
+        if (v.data.consentimiento !== true) {
+          ctx.response.status = 428;
+          ctx.response.body = { ok: false, requiereConsentimiento: true, error: "Antes de tu primera cita con este psicólogo debes aceptar el consentimiento informado." };
+          return;
+        }
+        await ConsentimientoModel.registrar(pacienteId, ctx.params.id!, ipDe(ctx));
+      }
       const r = await PsicologosExplorarModel.agendar(String(ctx.state.usuario.id), ctx.params.id!, v.data);
       if ("error" in r) return responderError(ctx, r.status ?? 400, r.error ?? "No se pudo agendar");
       ctx.response.status = 201;
@@ -89,6 +103,36 @@ export const PsicologosExplorarController = {
     } catch (e) {
       console.error(e);
       responderError(ctx, 500, "Error al agendar la cita");
+    }
+  },
+
+  // cambio: GET /api/explorar/psicologos/:id/consentimiento -> { aceptado }
+  // (para mostrar el paso del consentimiento dentro de la ventana de agendar)
+  async consentimiento(ctx: RouterContext<string>) {
+    if (!esUuid(ctx.params.id)) return responderError(ctx, 404, "Psicólogo no encontrado");
+    try {
+      ctx.response.body = { ok: true, aceptado: await ConsentimientoModel.tiene(String(ctx.state.usuario.id), ctx.params.id!) };
+    } catch (e) {
+      console.error(e);
+      responderError(ctx, 500, "No se pudo revisar el consentimiento");
+    }
+  },
+
+  // cambio: LISTA DE ESPERA (paciente con sesión)
+  //   GET    /api/explorar/psicologos/:id/lista-espera -> { anotado }
+  //   POST   /api/explorar/psicologos/:id/lista-espera -> anotarse
+  //   DELETE /api/explorar/psicologos/:id/lista-espera -> salir
+  async listaEspera(ctx: RouterContext<string>) {
+    if (!esUuid(ctx.params.id)) return responderError(ctx, 404, "Psicólogo no encontrado");
+    const paciente = String(ctx.state.usuario.id);
+    try {
+      const metodo = ctx.request.method;
+      if (metodo === "POST") await ListaEspera.anotar(paciente, ctx.params.id!);
+      if (metodo === "DELETE") await ListaEspera.salir(paciente, ctx.params.id!);
+      ctx.response.body = { ok: true, anotado: await ListaEspera.estaAnotado(paciente, ctx.params.id!) };
+    } catch (e) {
+      console.error(e);
+      responderError(ctx, 500, "No se pudo actualizar la lista de espera. ¿Ya ejecutaste mejoras_psynex.sql?");
     }
   },
 

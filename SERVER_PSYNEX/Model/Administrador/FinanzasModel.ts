@@ -1,5 +1,10 @@
 import { conexion } from "../conexion.ts";
 
+// cambio: la cita ya se hizo (completada en la sala, o confirmada y ya pasó su hora).
+// Solo entonces se le transfiere al psicólogo.
+const CITA_REALIZADA = `(c.Estado = 'Completada' OR (c.Estado = 'Confirmada'
+  AND DATE_ADD(c.FechaHora, INTERVAL COALESCE(c.DuracionMinutos, 60) MINUTE) <= NOW()))`;
+
 export const FinanzasModel = {
   async resumen() {
     const sql = `
@@ -155,6 +160,92 @@ export const FinanzasModel = {
     );
   },
 
+  // cambio: VISTA "PAGOS A PSICÓLOGOS". Por cada psicólogo: cuánto se le ha
+  // pagado, cuánto se le debe ya (citas realizadas) y cuánto está cobrado de
+  // citas que todavía no pasan (se le paga cuando la cita se realice, por si
+  // se cancela y hay que devolverle el dinero al paciente).
+  // Una cita cuenta como realizada si está 'Completada' o si ya pasó su hora
+  // estando 'Confirmada' (las presenciales no pasan por la sala).
+  async pagosPsicologos() {
+    return await conexion.query(
+      `SELECT ps.PerfilId, u.NombreCompleto AS Nombre, u.Email,
+              SUM(p.EstadoTransferencia = 'Transferido') AS CitasPagadas,
+              COALESCE(SUM(CASE WHEN p.EstadoTransferencia = 'Transferido' THEN p.MontoNeto END), 0) AS TotalPagado,
+              SUM(p.EstadoTransferencia = 'Pendiente' AND ${CITA_REALIZADA}) AS CitasPorTransferir,
+              COALESCE(SUM(CASE WHEN p.EstadoTransferencia = 'Pendiente' AND ${CITA_REALIZADA} THEN p.MontoNeto END), 0) AS PorTransferir,
+              SUM(p.EstadoTransferencia = 'Pendiente' AND NOT ${CITA_REALIZADA}) AS CitasPorRealizar,
+              COALESCE(SUM(CASE WHEN p.EstadoTransferencia = 'Pendiente' AND NOT ${CITA_REALIZADA} THEN p.MontoNeto END), 0) AS PorRealizar,
+              DATE_FORMAT(MAX(p.FechaTransferencia), '%Y-%m-%d %H:%i') AS UltimaTransferencia,
+              cu.CuentaId, cu.Banco, cu.TipoCuenta, cu.NumeroCuenta, cu.TitularCuenta,
+              cu.EstaVerificada AS CuentaVerificada
+       FROM pagos p
+       JOIN citas c ON c.CitaId = p.CitaId
+       JOIN perfilpsicologo ps ON ps.PerfilId = c.PsicologoId
+       JOIN usuarios u ON u.UsuarioId = ps.UsuarioId
+       LEFT JOIN cuentaspsicologo cu ON cu.PerfilcId = ps.PerfilId AND cu.EsPrincipal = 1
+       WHERE p.EstadoPago = 'Completado' AND p.MontoNeto > 0
+       GROUP BY ps.PerfilId, u.NombreCompleto, u.Email,
+                cu.CuentaId, cu.Banco, cu.TipoCuenta, cu.NumeroCuenta, cu.TitularCuenta, cu.EstaVerificada
+       ORDER BY PorTransferir DESC, u.NombreCompleto ASC`,
+    );
+  },
+
+  // cambio: detalle de cada cita pagada de un psicólogo (para la vista anterior)
+  async pagosDePsicologo(perfilId: string) {
+    return await conexion.query(
+      `SELECT p.PagoId, DATE_FORMAT(c.FechaHora, '%Y-%m-%d %H:%i') AS FechaCita, c.Formato,
+              up.NombreCompleto AS Paciente, p.Origen, p.MontoTotal, p.ComisionPsynex, p.MontoNeto,
+              p.EstadoTransferencia, ${CITA_REALIZADA} AS Realizada,
+              DATE_FORMAT(p.FechaTransferencia, '%Y-%m-%d %H:%i') AS FechaTransferencia,
+              -- cambio: no se manda la ruta del archivo, solo si hay comprobante y su número
+              (p.ComprobanteTransferencia LIKE 'archivo:%') AS TieneComprobante,
+              CASE WHEN p.ComprobanteTransferencia LIKE 'archivo:%'
+                   THEN NULLIF(SUBSTRING_INDEX(p.ComprobanteTransferencia, '|', -1), '')
+                   ELSE p.ComprobanteTransferencia END AS ComprobanteTransferencia
+       FROM pagos p
+       JOIN citas c ON c.CitaId = p.CitaId
+       LEFT JOIN perfilpaciente pp ON pp.PerfiluId = c.PacienteId
+       LEFT JOIN usuarios up ON up.UsuarioId = pp.UsuarioId
+       WHERE c.PsicologoId = ? AND p.EstadoPago = 'Completado' AND p.MontoNeto > 0
+       ORDER BY p.EstadoTransferencia = 'Pendiente' DESC, c.FechaHora DESC
+       LIMIT 300`,
+      [perfilId],
+    );
+  },
+
+  // cambio: datos para registrar "Ya le pagué": psicólogo, su cuenta oficial y lo que se le debe
+  async deudaPsicologo(perfilId: string) {
+    const [f] = await conexion.query(
+      `SELECT u.UsuarioId, u.NombreCompleto, u.Email,
+              cu.Banco, cu.TipoCuenta, cu.NumeroCuenta, cu.TitularCuenta, cu.EstaVerificada,
+              (SELECT COUNT(*) FROM pagos p JOIN citas c ON c.CitaId = p.CitaId
+                WHERE c.PsicologoId = ps.PerfilId AND p.EstadoPago = 'Completado'
+                  AND p.EstadoTransferencia = 'Pendiente' AND ${CITA_REALIZADA}) AS Citas,
+              (SELECT COALESCE(SUM(p.MontoNeto), 0) FROM pagos p JOIN citas c ON c.CitaId = p.CitaId
+                WHERE c.PsicologoId = ps.PerfilId AND p.EstadoPago = 'Completado'
+                  AND p.EstadoTransferencia = 'Pendiente' AND ${CITA_REALIZADA}) AS Total
+       FROM perfilpsicologo ps
+       JOIN usuarios u ON u.UsuarioId = ps.UsuarioId
+       LEFT JOIN cuentaspsicologo cu ON cu.PerfilcId = ps.PerfilId AND cu.EsPrincipal = 1
+       WHERE ps.PerfilId = ? LIMIT 1`,
+      [perfilId],
+    ) as Record<string, unknown>[];
+    return f ?? null;
+  },
+
+  // cambio: ruta del archivo del comprobante de un pago (null si no tiene).
+  // Si se pasa perfilId, el pago debe ser de ese psicólogo.
+  async rutaComprobante(pagoId: string, perfilId?: string) {
+    const [f] = await conexion.query(
+      `SELECT p.ComprobanteTransferencia AS C
+       FROM pagos p JOIN citas c ON c.CitaId = p.CitaId
+       WHERE p.PagoId = ? ${perfilId ? "AND c.PsicologoId = ?" : ""} LIMIT 1`,
+      perfilId ? [pagoId, perfilId] : [pagoId],
+    ) as Record<string, unknown>[];
+    const v = String(f?.C ?? "");
+    return v.startsWith("archivo:") ? v.slice(8).split("|")[0] : null;
+  },
+
   // Marca como transferido UN pago, o TODOS los pendientes de un psicólogo.
   // Devuelve cuántos pagos se marcaron. Avisa al psicólogo con una notificación.
   async marcarTransferido(filtro: { pagoId?: string; perfilId?: string }, comprobante?: string) {
@@ -167,7 +258,8 @@ export const FinanzasModel = {
          FROM pagos p
          JOIN citas c ON c.CitaId = p.CitaId
          JOIN perfilpsicologo ps ON ps.PerfilId = c.PsicologoId
-         WHERE ${condicion} AND p.EstadoPago = 'Completado' AND p.EstadoTransferencia = 'Pendiente'`,
+         WHERE ${condicion} AND p.EstadoPago = 'Completado' AND p.EstadoTransferencia = 'Pendiente'
+           AND ${CITA_REALIZADA}`, // cambio: solo citas ya realizadas
         [valor],
       )) as Record<string, unknown>[];
       if (!pagos.length) return 0;
@@ -188,7 +280,9 @@ export const FinanzasModel = {
         [
           crypto.randomUUID(),
           pagos[0].UsuarioId,
-          `Psynex te transfirió $${Math.round(total).toLocaleString("es-CO")} (${pagos.length} cita(s)).`,
+          // cambio: el comprobante queda en Finanzas
+          `Psynex te pagó $${Math.round(total).toLocaleString("es-CO")} (${pagos.length} cita(s)).` +
+            (comprobante?.startsWith("archivo:") ? " Puedes ver el comprobante en Finanzas." : ""),
         ],
       );
       return pagos.length;

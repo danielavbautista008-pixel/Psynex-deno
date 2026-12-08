@@ -88,10 +88,21 @@ export const ConfiguracionModel = {
          WHERE ReclamoId = ?`,
         [estado, respuesta ?? null, adminId, reclamoId],
       );
+      // cambio: el aviso dice el estado en palabras y trae la respuesta del administrador
+      const ESTADOS: Record<string, string> = { EnRevision: "en revisión", Resuelto: "resuelto", Rechazado: "rechazado" };
+      const base = `Tu reclamo "${reclamo.Motivo}" quedó ${ESTADOS[estado] ?? estado}.`;
+      const conRespuesta = respuesta
+        ? `${base} Respuesta: "${respuesta.length > 380 ? `${respuesta.slice(0, 379)}…` : respuesta}"`
+        : base;
       await conn.execute(
         `INSERT INTO notificaciones (NotificacionId, UsuarioId, Tipo, Titulo, Mensaje, EstaLeida, FechaEnvio)
-         VALUES (?, ?, 'Sistema', 'Tu reclamo fue actualizado', ?, 0, NOW())`,
-        [crypto.randomUUID(), reclamo.UsuarioId, `Reclamo "${reclamo.Motivo}": ${estado}.`],
+         VALUES (?, ?, 'Sistema', ?, ?, 0, NOW())`,
+        [
+          crypto.randomUUID(),
+          reclamo.UsuarioId,
+          respuesta ? "Respondieron tu reclamo" : "Tu reclamo fue actualizado",
+          conRespuesta.slice(0, 500),
+        ],
       );
       return true;
     });

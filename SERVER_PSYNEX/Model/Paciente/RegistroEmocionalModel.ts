@@ -37,10 +37,26 @@ const armar = (f: Fila) => ({
   sueno: f.HorasSueno === null || f.HorasSueno === undefined ? "" : String(Number(f.HorasSueno)),
   energia: texto(f.Energia),
   nota: texto(f.Observaciones),
-  compartir: Number(f.Compartido ?? 1) === 1,
+  compartir: Number(f.Compartido ?? 0) === 1, // cambio: por defecto NO se comparte
 });
 
 export const RegistroEmocionalModel = {
+  // cambio: para el PSICÓLOGO — solo los días que el paciente decidió compartir
+  // (pacientePerfilId = perfilpaciente.PerfiluId). Nunca devuelve los privados.
+  async compartidosDe(pacientePerfilId: string, dias = 90) {
+    const filas = await conexion.query(
+      `SELECT DATE_FORMAT(r.Fecha, '%Y-%m-%d') AS Fecha, r.Estado, r.Intensidad, r.Factores, r.Emociones,
+              r.HorasSueno, r.Energia, r.Observaciones, r.Compartido
+       FROM registroemocional r
+       JOIN perfilpaciente pp ON pp.UsuarioId = r.PacienteId
+       WHERE pp.PerfiluId = ? AND r.Compartido = 1 AND r.Fecha IS NOT NULL
+         AND r.Fecha >= DATE_SUB(?, INTERVAL ? DAY)
+       ORDER BY r.Fecha DESC`,
+      [pacientePerfilId, hoyColombia(), dias],
+    ) as Fila[];
+    return filas.map(armar);
+  },
+
   // Registros del paciente (los más recientes primero)
   async listar(usuarioId: string, dias = 365) {
     const filas = await conexion.query(
@@ -73,7 +89,7 @@ export const RegistroEmocionalModel = {
       // Desde Inicio: solo la carita; lo demás que ya tuviera se conserva
       await conexion.execute(
         `INSERT INTO registroemocional (RegistroId, PacienteId, Fecha, Estado, Intensidad, Compartido, CreadoEn)
-         VALUES (?, ?, ?, ?, ?, 1, NOW())
+         VALUES (?, ?, ?, ?, ?, 0, NOW()) -- cambio: la carita sola no se comparte (antes 1)
          ON DUPLICATE KEY UPDATE Estado = VALUES(Estado), Intensidad = VALUES(Intensidad)`,
         [crypto.randomUUID(), usuarioId, hoy, estadoTexto, d.estado],
       );

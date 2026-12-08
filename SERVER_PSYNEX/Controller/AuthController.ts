@@ -25,6 +25,8 @@ import {
 import { RegistroModel, type DocumentoGuardado } from "../Model/RegistroModel.ts";
 import { conexion } from "../Model/conexion.ts";
 import { avisarAdmins } from "../Helpers/AvisosAdmin.ts"; // cambio: avisos al administrador
+import { ipDe, limpiarFallos, minutosBloqueado, registrarFallo } from "../Helpers/LimiteIntentos.ts"; // cambio: bloqueo por intentos
+import { enviarVerificacion } from "../Helpers/VerificarCorreo.ts"; // cambio: verificar el correo
 
 // Guarda el token en una cookie segura
 const ponerCookie = async (ctx: RouterContext<string>, userId: string) => {
@@ -34,6 +36,8 @@ const ponerCookie = async (ctx: RouterContext<string>, userId: string) => {
         sameSite: "lax",  // protege contra peticiones desde otros sitios
         maxAge: 60 * 60,  // dura 1 hora (en segundos), igual que el exp del token
         path: "/",
+        // cambio: en producción (https) la cookie solo viaja cifrada
+        secure: (Deno.env.get("FRONTEND_URL") ?? "").startsWith("https://"),
     });
 };
 
@@ -81,6 +85,7 @@ export const registrar = async (ctx: RouterContext<string>) => {
         nombreCompleto: datos.nombreCompleto,
         rol: datos.rol,
     }).catch((err) => console.error("Error al enviar email de bienvenida:", err));
+    enviarVerificacion(id, datos.email, datos.nombreCompleto); // cambio: verificar el correo
 
     await ponerCookie(ctx, id);
     ctx.response.status = 201;
@@ -97,12 +102,23 @@ export const login = async (ctx: RouterContext<string>) => {
     }
     const { email, password } = validacion.data;
 
+    // cambio: después de 5 intentos fallidos (por correo o por IP) se bloquea 15 minutos
+    const claves = [`login:${email}`, `login-ip:${ipDe(ctx)}`];
+    const espera = minutosBloqueado(...claves);
+    if (espera > 0) {
+        ctx.response.status = 429;
+        ctx.response.body = { error: `Demasiados intentos fallidos. Intenta de nuevo en ${espera} minuto(s) o recupera tu contraseña.` };
+        return;
+    }
+
     const usuario = await buscarPorEmail(email);
     if (!usuario || usuario.EstadoActivo !== 1 || !(await compare(password, usuario.PasswordHash))) {
+        registrarFallo(...claves);
         ctx.response.status = 401;
         ctx.response.body = { error: "Credenciales incorrectas" };
         return;
     }
+    limpiarFallos(claves[0]);
 
     await ponerCookie(ctx, usuario.UsuarioId);
     ctx.response.body = { mensaje: "Sesión iniciada", usuario: sinPassword(usuario) };
@@ -222,6 +238,7 @@ export const registrarPsicologo = async (ctx: RouterContext<string>) => {
         nombreCompleto: datos.nombreCompleto,
         rol: "Psicologo",
     }).catch((err) => console.error("Error al enviar email de bienvenida:", err));
+    enviarVerificacion(usuarioId, datos.email, datos.nombreCompleto); // cambio: verificar el correo
 
     // cambio: avisar al administrador que hay un psicólogo por verificar
     avisarAdmins(
@@ -348,6 +365,7 @@ export const registrarEmpresa = async (ctx: RouterContext<string>) => {
         nombreCompleto: datos.nombreEmpresa,
         rol: "Empresa",
     }).catch((err) => console.error("Error al enviar email de bienvenida:", err));
+    enviarVerificacion(usuarioId, datos.email, datos.nombreEmpresa); // cambio: verificar el correo
 
     // cambio: avisar al administrador que hay una empresa por verificar
     avisarAdmins(
