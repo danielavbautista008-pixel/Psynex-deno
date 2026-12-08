@@ -5,6 +5,7 @@ import { Router } from "../../Dependencies/dependencias.ts";
 import { requireAuth } from "../../Middlewares/RequireAuth.ts";
 import { requiereRol } from "../../Middlewares/RequiereRol.ts";
 import { PagosWompiController } from "../../Controller/Pagos/PagosWompiController.ts";
+import { MetodosPagoModel } from "../../Model/Administrador/MetodosPagoModel.ts"; // cambio
 
 const router = new Router();
 const soloPaciente = [requireAuth, requiereRol("Paciente")] as const;
@@ -13,6 +14,17 @@ const soloPaciente = [requireAuth, requiereRol("Paciente")] as const;
 router.get("/api/paciente/citas", ...soloPaciente, PagosWompiController.citas);
 router.get("/api/paciente/paquetes", ...soloPaciente, PagosWompiController.paquetes);
 router.get("/api/paciente/pagos", ...soloPaciente, PagosWompiController.historial);
+// cambio: métodos de pago que el administrador tiene activos (se muestran antes de pagar)
+router.get("/api/paciente/metodos-pago", ...soloPaciente, async (ctx) => {
+  try {
+    const metodos = await MetodosPagoModel.listarActivos();
+    ctx.response.body = { ok: true, metodos: (metodos as Record<string, unknown>[]).map((m) => String(m.Nombre)) };
+  } catch (e) {
+    console.error(e);
+    ctx.response.status = 500;
+    ctx.response.body = { ok: false, error: "No se pudieron cargar los métodos de pago" };
+  }
+});
 
 // Pagar con Wompi
 router.post("/api/pagos/wompi/cita/:citaId", ...soloPaciente, PagosWompiController.pagarCita);

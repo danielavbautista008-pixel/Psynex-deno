@@ -32,7 +32,18 @@ export const PostulacionesEmpresaModel = {
               u.UsuarioId, u.NombreCompleto, u.Email,
               ps.PerfilId,
               (ps.Foto IS NOT NULL AND ps.Foto LIKE 'data:image/%') AS TieneFoto,
-              CRC32(ps.Foto) AS FotoVersion
+              CRC32(ps.Foto) AS FotoVersion,
+              -- cambio: próxima entrevista programada y opiniones de otras empresas
+              (SELECT e.FechaHora FROM entrevistas e
+                WHERE e.PostulacionId = po.PostulacionId AND e.Estado = 'Programada'
+                ORDER BY e.FechaHora LIMIT 1) AS EntrevistaFecha,
+              (SELECT e.Modalidad FROM entrevistas e
+                WHERE e.PostulacionId = po.PostulacionId AND e.Estado = 'Programada'
+                ORDER BY e.FechaHora LIMIT 1) AS EntrevistaModalidad,
+              (SELECT ROUND(AVG(ce.Puntaje), 1) FROM calificacionesempresa ce
+                WHERE ce.PsicologoUsuarioId = u.UsuarioId) AS OpinionPromedio,
+              (SELECT COUNT(*) FROM calificacionesempresa ce
+                WHERE ce.PsicologoUsuarioId = u.UsuarioId) AS OpinionTotal
        FROM postulaciones po
        JOIN ofertaslaborales o ON o.OfertaId = po.OfertaId
        JOIN perfilempresa pe ON pe.PerfileId = o.PerfileId
@@ -96,6 +107,14 @@ export const PostulacionesEmpresaModel = {
           cartaPresentacion: String(f.CartaPresent ?? ""),
         },
         documentos,
+        // cambio: entrevista programada (si hay) y opiniones de las empresas
+        entrevista: f.EntrevistaFecha
+          ? { fechaHora: new Date(String(f.EntrevistaFecha)).toISOString(), modalidad: String(f.EntrevistaModalidad ?? "Virtual") }
+          : null,
+        opinionesEmpresas: {
+          promedio: f.OpinionPromedio === null || f.OpinionPromedio === undefined ? null : Number(f.OpinionPromedio),
+          total: Number(f.OpinionTotal ?? 0),
+        },
       };
     });
   },

@@ -32,6 +32,7 @@ export const CuestionariosExplorarModel = {
     const filas = await conexion.query(
       `SELECT c.CuestionarioId, c.NombreCuestionario, c.Descripcion, c.PuntajeMaximo,
               (c.ImagenPortada IS NOT NULL) AS TieneImagen,
+              c.CreadoEn, -- cambio: para saber si hay cuestionarios nuevos
               cat.CategoriaId, cat.Nombre AS Categoria,
               (SELECT COUNT(*) FROM preguntas p WHERE p.CuestionarioId = c.CuestionarioId) AS Preguntas
        FROM cuestionarios c
@@ -51,6 +52,8 @@ export const CuestionariosExplorarModel = {
       minutos: minutosAprox(Number(f.Preguntas)),
       // La imagen se pide aparte: /api/explorar/cuestionarios/:id/imagen
       tieneImagen: Number(f.TieneImagen ?? 0) === 1,
+      // cambio: fecha en que se agregó (Para ti muestra "Nuevo" solo si hay alguno reciente)
+      creadoEn: f.CreadoEn ? new Date(String(f.CreadoEn)).toISOString() : null,
     }));
   },
 

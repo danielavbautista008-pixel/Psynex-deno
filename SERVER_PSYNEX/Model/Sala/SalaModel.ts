@@ -11,7 +11,7 @@ type Fila = Record<string, unknown>;
 
 export interface MiembroSala {
   usuarioId: string;
-  rol: "Psicologo" | "Paciente";
+  rol: "Psicologo" | "Paciente" | "Empresa"; // cambio: "Empresa" en las entrevistas
   nombre: string;
   tieneFoto: boolean;
   fotoVersion: string; // cambio: "versión" de la foto, va en la URL para que siempre salga la foto actual
@@ -19,6 +19,7 @@ export interface MiembroSala {
 }
 
 export interface CitaSala {
+  tipo: "cita" | "entrevista"; // cambio: la sala también sirve para entrevistas de empresa
   citaId: string;
   fechaHora: Date;
   duracionMinutos: number;
@@ -99,6 +100,7 @@ export const SalaModel = {
     ];
 
     return {
+      tipo: "cita",
       citaId: String(f.CitaId),
       fechaHora: new Date(f.FechaHora as string),
       duracionMinutos: Number(f.DuracionMinutos ?? 50) || 50,
@@ -114,13 +116,78 @@ export const SalaModel = {
     };
   },
 
+  // cambio: ENTREVISTA de empresa a psicólogo con la misma forma que una cita,
+  // así la sala, la señalización y los permisos funcionan igual.
+  // Estados: Programada -> "Confirmada", Realizada -> "Completada", Cancelada.
+  async entrevista(entrevistaId: string): Promise<CitaSala | null> {
+    const [f] = await conexion.query(
+      `SELECT e.EntrevistaId, e.FechaHora, e.DuracionMinutos, e.Modalidad, e.Estado,
+              ps.UsuarioId AS PsicologoUsuario, ups.NombreCompleto AS PsicologoNombre,
+              (ps.Foto LIKE 'data:image/%') AS PsicologoFoto, CRC32(ps.Foto) AS PsicologoFotoV,
+              pe.UsuarioId AS EmpresaUsuario, pe.NombreEmpresa,
+              (pe.Logo LIKE 'data:image/%') AS EmpresaLogo, CRC32(pe.Logo) AS EmpresaLogoV
+       FROM entrevistas e
+       JOIN perfilempresa pe ON pe.PerfileId = e.PerfileId
+       JOIN usuarios ups ON ups.UsuarioId = e.PsicologoUsuarioId
+       LEFT JOIN perfilpsicologo ps ON ps.UsuarioId = ups.UsuarioId
+       WHERE e.EntrevistaId = ? LIMIT 1`,
+      [entrevistaId],
+    ).catch(() => []) as Fila[]; // si la tabla aún no existe, simplemente no hay entrevista
+    if (!f) return null;
+
+    const estados: Record<string, string> = { Programada: "Confirmada", Realizada: "Completada", Cancelada: "Cancelada" };
+    const psicologo: MiembroSala = {
+      usuarioId: String(f.PsicologoUsuario),
+      rol: "Psicologo",
+      nombre: String(f.PsicologoNombre ?? "Psicólogo"),
+      tieneFoto: Number(f.PsicologoFoto ?? 0) === 1,
+      fotoVersion: String(f.PsicologoFotoV ?? ""),
+      principal: true,
+    };
+    const empresa: MiembroSala = {
+      usuarioId: String(f.EmpresaUsuario),
+      rol: "Empresa",
+      nombre: String(f.NombreEmpresa ?? "Empresa"),
+      tieneFoto: Number(f.EmpresaLogo ?? 0) === 1,
+      fotoVersion: String(f.EmpresaLogoV ?? ""),
+      principal: false,
+    };
+
+    return {
+      tipo: "entrevista",
+      citaId: String(f.EntrevistaId),
+      fechaHora: new Date(f.FechaHora as string),
+      duracionMinutos: Number(f.DuracionMinutos ?? 30) || 30,
+      modalidad: String(f.Modalidad ?? ""),
+      estado: estados[String(f.Estado)] ?? String(f.Estado ?? ""),
+      formato: "Individual",
+      psicologoUsuarioId: psicologo.usuarioId,
+      psicologoNombre: psicologo.nombre,
+      pacienteUsuarioId: "",
+      pacientePerfilId: "",
+      pacienteNombre: "",
+      miembros: [empresa, psicologo],
+    };
+  },
+
+  // cambio: la empresa marca la entrevista como realizada al salir de la sala
+  async completarEntrevista(entrevistaId: string): Promise<boolean> {
+    const r = await conexion.execute(
+      `UPDATE entrevistas SET Estado = 'Realizada' WHERE EntrevistaId = ? AND Estado = 'Programada'`,
+      [entrevistaId],
+    );
+    return (r.affectedRows ?? 0) > 0;
+  },
+
   // Foto de perfil de una persona de la sala (se valida antes que sea de la cita)
+  // cambio: también el logo de la empresa (entrevistas)
   async foto(usuarioId: string): Promise<unknown> {
     const [f] = await conexion.query(
-      `SELECT COALESCE(pp.Foto, ps.Foto) AS Foto
+      `SELECT COALESCE(pp.Foto, ps.Foto, NULLIF(pe.Logo, '')) AS Foto
        FROM usuarios u
        LEFT JOIN perfilpaciente pp ON pp.UsuarioId = u.UsuarioId
        LEFT JOIN perfilpsicologo ps ON ps.UsuarioId = u.UsuarioId
+       LEFT JOIN perfilempresa pe ON pe.UsuarioId = u.UsuarioId
        WHERE u.UsuarioId = ? LIMIT 1`,
       [usuarioId],
     ) as Fila[];

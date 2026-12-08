@@ -19,7 +19,8 @@ export const PerfilPsicologoModel = {
   async obtener(perfilId: string) {
     const [perfil] = await conexion.query(
       `SELECT p.PerfilId, p.UsuarioId, u.NombreCompleto, u.Email, u.FechaNacimiento,
-              p.Biografia, p.Modalidad, p.TipoServicio, p.PrecioPorHora, p.Direccion,
+              p.Biografia, p.Modalidad, p.TipoServicio, p.PrecioPorHora, p.PrecioPareja, p.PrecioFamiliar, p.Direccion,
+              p.Latitud, p.Longitud, -- cambio: pin del consultorio
               p.Telefono, p.EstaVerificado, p.ServicioVoluntario, p.CreadoEn,
               (p.Foto IS NOT NULL AND p.Foto LIKE 'data:image/%') AS TieneFoto,
               (SELECT d.EstadoVerificacion FROM documentosverificacion d
@@ -72,6 +73,7 @@ export const PerfilPsicologoModel = {
        LEFT JOIN perfilpaciente pp ON pp.PerfiluId = cc.PacienteId
        LEFT JOIN usuarios u ON u.UsuarioId = pp.UsuarioId
        WHERE c.PsicologoId = ? AND cc.Comentario IS NOT NULL AND TRIM(cc.Comentario) <> ''
+         AND cc.ComentarioOculto = 0 -- cambio: comentarios ocultados por el administrador
        ORDER BY cc.CreadoEn DESC
        LIMIT 20`,
       [perfilId],
@@ -201,7 +203,11 @@ export const PerfilPsicologoModel = {
       modalidad: "Modalidad",
       tipoServicio: "TipoServicio",
       precioPorHora: "PrecioPorHora",
+      precioPareja: "PrecioPareja", // cambio
+      precioFamiliar: "PrecioFamiliar", // cambio
       direccion: "Direccion",
+      latitud: "Latitud", // cambio: pin del consultorio
+      longitud: "Longitud",
       telefono: "Telefono",
     };
     const campos: string[] = [];

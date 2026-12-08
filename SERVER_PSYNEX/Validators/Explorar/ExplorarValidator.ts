@@ -51,6 +51,8 @@ export const agendarCitaSchema = z.object({
     .max(4, "Máximo 4 acompañantes")
     .optional()
     .default([]),
+  // cambio: el paciente aceptó el consentimiento informado (solo se pide la primera vez con cada psicólogo)
+  consentimiento: z.boolean().optional(),
 }).superRefine((d, ctx) => {
   const n = d.acompanantes.length;
   if (d.formato === "Individual" && n > 0) {

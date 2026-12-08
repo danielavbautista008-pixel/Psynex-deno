@@ -7,6 +7,8 @@ import { conexion } from "../../Model/conexion.ts";
 import { CitasPsicologoModel } from "../../Model/Psicologo/CitasPsicologoModel.ts";
 import { obtenerPerfilPsicologo } from "../../Helpers/PsicologoAuth.ts";
 import { EmailService } from "../../Helpers/EmailService.ts";
+import { avisarAdmins } from "../../Helpers/AvisosAdmin.ts"; // cambio: reembolso al cancelar
+import { ListaEspera } from "../../Helpers/ListaEspera.ts"; // cambio: lista de espera
 
 // Cambios de estado permitidos para el psicólogo.
 // Una cita pendiente se acepta o rechaza; una confirmada se completa o se cancela.
@@ -174,11 +176,21 @@ export const CitasPsicologoController = {
         return;
       }
 
+      // cambio: para cancelar una cita YA ACEPTADA el psicólogo debe dar un motivo
+      // (le llega al paciente). Rechazar una pendiente sigue sin pedirlo.
+      if (estado === "Cancelada" && cita.Estado === "Confirmada" && (motivo ?? "").length < 5) {
+        ctx.response.status = 400;
+        ctx.response.body = { ok: false, error: "Escribe el motivo de la cancelación (mínimo 5 caracteres)." };
+        return;
+      }
+
+      const salida: { reembolso: Record<string, unknown> | null } = { reembolso: null };
       const ok = await CitasPsicologoModel.cambiarEstado(
         id,
         perfil.PerfilId,
         estado,
         { linkVideollamada, direccion, indicaciones },
+        salida,
       );
       if (!ok) {
         ctx.response.status = 400;
@@ -291,7 +303,29 @@ export const CitasPsicologoController = {
         }
       }
 
-      ctx.response.body = { ok: true, mensaje: `Cita marcada como ${estado}` };
+      // cambio: se liberó un horario futuro -> avisar a la lista de espera
+      if (estado === "Cancelada" && new Date(cita.FechaHora) > new Date()) ListaEspera.avisar(perfil.PerfilId);
+
+      // cambio: la cita ya estaba pagada con dinero -> el admin hace la devolución
+      if (salida.reembolso) {
+        await avisarAdmins(
+          "Reembolso por revisar",
+          `${perfil.NombreCompleto} canceló una cita que el paciente ya había pagado. Revisa la devolución del dinero.`,
+          "/Administrador/pagospacientes",
+          {
+            boton: "Ver pagos de pacientes",
+            detalles: [
+              ["Psicólogo", perfil.NombreCompleto],
+              ["Paciente", cita.PacienteNombre ?? ""],
+              ["Cita", `${fecha} · ${hora}`],
+              ["Valor", `$${Math.round(Number(salida.reembolso.MontoTotal ?? 0)).toLocaleString("es-CO")}`],
+              ["Motivo", motivo || "—"],
+            ],
+          },
+        ).catch((err) => console.error("Aviso reembolso:", err));
+      }
+
+      ctx.response.body = { ok: true, mensaje: `Cita marcada como ${estado}`, reembolso: salida.reembolso !== null };
     } catch (e) {
       console.error(e);
       ctx.response.status = 500;

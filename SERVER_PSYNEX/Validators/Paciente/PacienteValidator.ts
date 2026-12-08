@@ -18,7 +18,8 @@ export const registroEmocionalSchema = z.object({
   sueno: z.union([z.coerce.number().min(0).max(12), z.literal("")]).optional().nullable(),
   energia: z.union([z.enum(ENERGIAS), z.literal("")]).optional().nullable(),
   nota: z.string().trim().max(500, "La nota puede tener máximo 500 caracteres").optional().default(""),
-  compartir: z.boolean().optional().default(true),
+  // cambio: el diario solo se comparte si el paciente lo marca (antes venía compartido por defecto)
+  compartir: z.boolean().optional().default(false),
 });
 export type RegistroEmocionalInput = z.infer<typeof registroEmocionalSchema>;
 

@@ -10,6 +10,7 @@ const soloPsicologo = [requireAuth, requiereRol("Psicologo"), requierePerfilPsic
 
 router.get("/resumen", ...soloPsicologo, FinanzasPsicologoController.resumen);
 router.get("/movimientos", ...soloPsicologo, FinanzasPsicologoController.movimientos);
+router.get("/pagos/:id/comprobante", ...soloPsicologo, FinanzasPsicologoController.comprobante); // cambio
 
 router.get("/cuentas", ...soloPsicologo, FinanzasPsicologoController.listarCuentas);
 router.post("/cuentas", ...soloPsicologo, FinanzasPsicologoController.crearCuenta);

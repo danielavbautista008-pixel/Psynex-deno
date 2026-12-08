@@ -41,6 +41,14 @@ export const CitasPsicologoModel = {
          c.CitaId, c.FechaHora, c.DuracionMinutos, c.Modalidad, c.Estado,
          c.RazonConsulta, c.LinkVideollamada, c.CreadoEn, c.PacienteId,
          c.Direccion, c.Indicaciones, -- cambio: lugar de la cita presencial
+         c.EsVoluntaria, -- cambio: cita regalada por el psicólogo
+         -- cambio: el paciente pidió cambiar la fecha (solicitud pendiente)
+         (SELECT s.SolicitudId FROM solicitudesreagendar s
+           WHERE s.CitaId = c.CitaId AND s.Estado = 'Pendiente' LIMIT 1) AS SolicitudCambioId,
+         (SELECT DATE_FORMAT(s.FechaPropuesta, '%Y-%m-%d %H:%i') FROM solicitudesreagendar s
+           WHERE s.CitaId = c.CitaId AND s.Estado = 'Pendiente' LIMIT 1) AS CambioPropuesto,
+         (SELECT s.Motivo FROM solicitudesreagendar s
+           WHERE s.CitaId = c.CitaId AND s.Estado = 'Pendiente' LIMIT 1) AS CambioMotivo,
          COALESCE(up.NombreCompleto, 'Paciente') AS PacienteNombre,
          COALESCE(up.Email, '') AS PacienteEmail,
          up.FechaNacimiento AS PacienteFechaNacimiento,
@@ -136,6 +144,9 @@ export const CitasPsicologoModel = {
     perfilId: string,
     estado: string,
     extras?: { linkVideollamada?: string; direccion?: string; indicaciones?: string },
+    // cambio: si se cancela una cita ya pagada con dinero, aquí se devuelve
+    // el pago que queda en 'Reembolso' (para avisarle al administrador)
+    salida?: { reembolso: Record<string, unknown> | null },
   ): Promise<boolean> {
     const existe = await this.buscarPorId(citaId, perfilId);
     if (!existe) return false;
@@ -164,6 +175,47 @@ export const CitasPsicologoModel = {
         `UPDATE citas SET ${campos.join(", ")} WHERE CitaId = ? AND PsicologoId = ?`,
         [...valores, citaId, perfilId],
       );
+
+      // cambio: al cancelar, el pago de la cita se resuelve igual que cuando
+      // cancela el paciente:
+      //  - pago pendiente / en revisión -> se quita
+      //  - pagada con PAQUETE o con BENEFICIO de empresa -> se devuelve la sesión
+      //  - pagada con dinero -> queda 'Reembolso' para que el admin la devuelva
+      if (estado === "Cancelada") {
+        const pagos = await conn.query(
+          `SELECT p.PagoId, p.Origen, p.CompraId, p.EstadoPago, p.MontoTotal, p.ReferenciaPasarela,
+                  (SELECT pa.UsuarioId FROM citas c JOIN perfilpaciente pa ON pa.PerfiluId = c.PacienteId
+                   WHERE c.CitaId = p.CitaId) AS PacienteUsuarioId
+           FROM pagos p WHERE p.CitaId = ? FOR UPDATE`,
+          [citaId],
+        ) as Record<string, unknown>[];
+        for (const p of pagos) {
+          const origen = String(p.Origen ?? "");
+          const estadoPago = String(p.EstadoPago ?? "");
+          // (el pago en $0 de una cita voluntaria también se quita)
+          if (estadoPago === "Pendiente" || String(p.ReferenciaPasarela ?? "").startsWith("VOLUNTARIA-")) {
+            await conn.execute(`DELETE FROM pagos WHERE PagoId = ?`, [p.PagoId]);
+          } else if (estadoPago === "Completado" && origen === "Paquete" && p.CompraId) {
+            await conn.execute(
+              `UPDATE comprasplanes SET SesionesUsadas = GREATEST(SesionesUsadas - 1, 0) WHERE CompraId = ?`,
+              [p.CompraId],
+            );
+            await conn.execute(`DELETE FROM pagos WHERE PagoId = ?`, [p.PagoId]);
+          } else if (estadoPago === "Completado" && origen === "Empresarial") {
+            await conn.execute(
+              `UPDATE empleadosvinculados e
+               JOIN codigosvinculacion cv ON cv.ContratoId = e.ContratoId
+               SET e.SesionesUsadas = GREATEST(e.SesionesUsadas - 1, 0)
+               WHERE e.UsuarioId = ? AND cv.Codigo = ?`,
+              [p.PacienteUsuarioId, String(p.ReferenciaPasarela ?? "")],
+            );
+            await conn.execute(`DELETE FROM pagos WHERE PagoId = ?`, [p.PagoId]);
+          } else if (estadoPago === "Completado") {
+            await conn.execute(`UPDATE pagos SET EstadoPago = 'Reembolso' WHERE PagoId = ?`, [p.PagoId]);
+            if (salida) salida.reembolso = p;
+          }
+        }
+      }
 
       if (estado === "Confirmada" && existe.Modalidad === "Virtual") {
         await conn.execute(

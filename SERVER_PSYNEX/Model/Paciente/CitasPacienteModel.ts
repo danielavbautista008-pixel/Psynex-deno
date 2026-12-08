@@ -16,6 +16,7 @@
 import { conexion } from "../conexion.ts";
 import { avisarAdmins } from "../../Helpers/AvisosAdmin.ts";
 import { EmailService } from "../../Helpers/EmailService.ts";
+import { ListaEspera } from "../../Helpers/ListaEspera.ts"; // cambio: lista de espera
 
 type Fila = Record<string, unknown>;
 type Resultado<T> = T | { error: string; status: number };
@@ -54,7 +55,7 @@ export const CitasPacienteModel = {
     if (!pac) return { error: "No encontramos tu perfil de paciente.", status: 404 };
 
     const [cita] = await conexion.query(
-      `SELECT c.CitaId, c.PacienteId, c.Estado, (c.FechaHora <= NOW()) AS YaEmpezo,
+      `SELECT c.CitaId, c.PacienteId, c.Estado, (c.FechaHora <= NOW()) AS YaEmpezo, c.PsicologoId, -- cambio: + PsicologoId (lista de espera)
               DATE_FORMAT(c.FechaHora, '%Y-%m-%d %H:%i') AS FechaHora, c.Modalidad,
               ps.UsuarioId AS PsicologoUsuarioId, us.NombreCompleto AS Psicologo, us.Email AS PsicologoEmail
        FROM citas c
@@ -94,8 +95,9 @@ export const CitasPacienteModel = {
       for (const p of pagos) {
         const origen = texto(p.Origen);
         const estado = texto(p.EstadoPago);
-        if (estado === "Pendiente") {
-          // pago en revisión o intento de Wompi sin terminar: se quita
+        if (estado === "Pendiente" || texto(p.ReferenciaPasarela).startsWith("VOLUNTARIA-")) {
+          // pago en revisión, intento de Wompi sin terminar o pago en $0
+          // de una cita voluntaria (cambio): se quita
           await conn.execute(`DELETE FROM pagos WHERE PagoId = ?`, [p.PagoId]);
         } else if (estado === "Completado" && origen === "Paquete" && p.CompraId) {
           await conn.execute(
@@ -156,6 +158,9 @@ export const CitasPacienteModel = {
     for (const a of acompanantes) {
       await notificar(texto(a.UsuarioId), "Cita cancelada", `${pac.nombre} canceló la cita del ${fecha} a las ${hora} con ${texto(cita.Psicologo)}.`);
     }
+
+    // cambio: se liberó ese horario -> avisar a la lista de espera del psicólogo
+    ListaEspera.avisar(texto(cita.PsicologoId));
 
     // Si pagó con dinero, el administrador hace la devolución
     if (r.reembolso) {

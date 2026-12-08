@@ -9,10 +9,34 @@ import { FinanzasPsicologoModel } from "../../Model/Psicologo/FinanzasPsicologoM
 import { leerBody, erroresZod, responderError } from "../../Helpers/Peticion.ts";
 import { avisarAdmins } from "../../Helpers/AvisosAdmin.ts"; // cambio: avisos al administrador
 import { conexion } from "../../Model/conexion.ts";
+import { FinanzasModel } from "../../Model/Administrador/FinanzasModel.ts"; // cambio: comprobante del pago
+import { enviarComprobante } from "../Administrador/FinanzasController.ts"; // cambio
 
 const perfilId = (ctx: Context) => String(ctx.state.perfilPsicologo.PerfilId);
 
+// cambio: si el psicólogo cambia su cuenta oficial, se le avisa al administrador para verificarla
+function avisoCuentaCambiada(ctx: Context) {
+  const nombre = String(ctx.state.usuario?.NombreCompleto ?? ctx.state.perfilPsicologo?.NombreCompleto ?? "Un psicólogo");
+  avisarAdmins(
+    "Cuenta bancaria por verificar",
+    `${nombre} cambió su cuenta para recibir pagos. Verifícala antes de pagarle.`,
+    "/Administrador/pagospsicologos",
+    { boton: "Verificar cuenta" },
+  );
+}
+
 export const FinanzasPsicologoController = {
+  // cambio: GET /api/psicologo/finanzas/pagos/:id/comprobante (solo sus propios pagos)
+  async comprobante(ctx: RouterContext<string>) {
+    try {
+      const ruta = await FinanzasModel.rutaComprobante(ctx.params.id ?? "", perfilId(ctx));
+      await enviarComprobante(ctx, ruta);
+    } catch (e) {
+      console.error(e);
+      responderError(ctx, 500, "Error al abrir el comprobante");
+    }
+  },
+
 
   // GET /api/psicologo/finanzas/resumen
   async resumen(ctx: Context) {
@@ -55,6 +79,8 @@ export const FinanzasPsicologoController = {
     if (!v.success) return responderError(ctx, 400, erroresZod(v.error));
     try {
       const cuentaId = await FinanzasPsicologoModel.crearCuenta(perfilId(ctx), v.data);
+      // cambio: el administrador debe verificar la cuenta nueva antes de pagarle
+      if (v.data.esPrincipal) avisoCuentaCambiada(ctx);
       ctx.response.status = 201;
       ctx.response.body = { ok: true, cuentaId };
     } catch (e) {
@@ -70,6 +96,7 @@ export const FinanzasPsicologoController = {
     try {
       const ok = await FinanzasPsicologoModel.actualizarCuenta(perfilId(ctx), ctx.params.id ?? "", v.data);
       if (!ok) return responderError(ctx, 404, "Cuenta no encontrada");
+      avisoCuentaCambiada(ctx); // cambio: la cuenta vuelve a "Verificar cuenta"
       ctx.response.body = { ok: true, mensaje: "Cuenta actualizada" };
     } catch (e) {
       console.error(e);

@@ -26,6 +26,8 @@ import {
   MONEDA,
   nuevaReferencia,
   urlCheckout,
+  datosWidget, // cambio: pago en ventana emergente
+  type WidgetWompi,
 } from "../../Helpers/Wompi.ts";
 import { avisarAdmins } from "../../Helpers/AvisosAdmin.ts";
 
@@ -48,7 +50,9 @@ async function paciente(usuarioId: string) {
 // Cita del paciente (solo el titular la paga) + precio del psicólogo
 async function citaDelPaciente(perfilId: string, citaId: string) {
   const [f] = await conexion.query(
-    `SELECT c.CitaId, c.Estado, DATE_FORMAT(c.FechaHora, '%Y-%m-%d %H:%i') AS FechaHora, c.PacienteId, ps.PrecioPorHora, ps.UsuarioId AS PsicologoUsuarioId,
+    // cambio: el precio depende del tipo de cita (individual, pareja o familiar)
+    `SELECT c.CitaId, c.Estado, DATE_FORMAT(c.FechaHora, '%Y-%m-%d %H:%i') AS FechaHora, c.PacienteId,
+            CASE c.Formato WHEN 'Pareja' THEN COALESCE(NULLIF(ps.PrecioPareja, 0), ps.PrecioPorHora) WHEN 'Familiar' THEN COALESCE(NULLIF(ps.PrecioFamiliar, 0), ps.PrecioPorHora) ELSE ps.PrecioPorHora END AS PrecioPorHora, ps.UsuarioId AS PsicologoUsuarioId,
             u.NombreCompleto AS Psicologo,
             (SELECT COUNT(*) FROM pagos p WHERE p.CitaId = c.CitaId AND p.EstadoPago = 'Completado') AS Pagada
      FROM citas c
@@ -84,15 +88,23 @@ export const PagosWompiModel = {
     const filas = await conexion.query(
       `SELECT c.CitaId, DATE_FORMAT(c.FechaHora, '%Y-%m-%d %H:%i') AS FechaHora, c.DuracionMinutos, c.Modalidad, c.Formato, c.Estado,
               (c.PacienteId = ?) AS EsTitular,
-              ps.PerfilId, ps.PrecioPorHora, u.NombreCompleto AS Psicologo,
+              ps.PerfilId, u.NombreCompleto AS Psicologo,
+              CASE c.Formato WHEN 'Pareja' THEN COALESCE(NULLIF(ps.PrecioPareja, 0), ps.PrecioPorHora) WHEN 'Familiar' THEN COALESCE(NULLIF(ps.PrecioFamiliar, 0), ps.PrecioPorHora) ELSE ps.PrecioPorHora END AS PrecioPorHora, -- cambio: precio según el tipo de cita
               COALESCE(NULLIF(c.Direccion, ''), ps.Direccion) AS Direccion, c.Indicaciones, -- cambio: lugar (presencial)
+              -- cambio: el pin del consultorio solo sirve si la cita es en el consultorio (no en otra dirección)
+              CASE WHEN NULLIF(c.Direccion, '') IS NULL OR c.Direccion = ps.Direccion THEN ps.Latitud END AS Latitud,
+              CASE WHEN NULLIF(c.Direccion, '') IS NULL OR c.Direccion = ps.Direccion THEN ps.Longitud END AS Longitud,
               (ps.Foto IS NOT NULL AND ps.Foto LIKE 'data:image/%') AS TieneFoto,
               CRC32(ps.Foto) AS FotoVersion,
               (SELECT e.Titulo FROM estudios e WHERE e.PerfilId = ps.PerfilId
                 ORDER BY e.EnCurso ASC, e.FechaGrado DESC LIMIT 1) AS Titulo,
               (SELECT p.Origen FROM pagos p WHERE p.CitaId = c.CitaId AND p.EstadoPago = 'Completado' LIMIT 1) AS PagoOrigen,
               (SELECT COUNT(*) FROM pagos p WHERE p.CitaId = c.CitaId AND p.EstadoPago = 'Pendiente' AND p.Pasarela = 'Manual') AS EnRevision,
-              (SELECT COUNT(*) FROM calificacionescita cc WHERE cc.CitaId = c.CitaId AND cc.PacienteId = ?) AS Calificada
+              (SELECT COUNT(*) FROM calificacionescita cc WHERE cc.CitaId = c.CitaId AND cc.PacienteId = ?) AS Calificada,
+              c.EsVoluntaria, -- cambio: cita regalada por el psicólogo
+              (ps.CitasVoluntariasMes > 0) AS AceptaGratis, -- cambio: el psicólogo recibe citas gratis de Psynex
+              (SELECT DATE_FORMAT(s.FechaPropuesta, '%Y-%m-%d %H:%i') FROM solicitudesreagendar s
+                WHERE s.CitaId = c.CitaId AND s.Estado = 'Pendiente' LIMIT 1) AS CambioPedido -- cambio: pidió otra fecha
        FROM citas c
        JOIN perfilpsicologo ps ON ps.PerfilId = c.PsicologoId
        JOIN usuarios u ON u.UsuarioId = ps.UsuarioId
@@ -115,7 +127,12 @@ export const PagosWompiModel = {
         ? (texto(f.PagoOrigen) === "Paquete" ? "Paquete" : texto(f.PagoOrigen) === "Empresarial" ? "Empresa" : "Pagada")
         : Number(f.EnRevision ?? 0) > 0 ? "Revision" : "Pendiente",
       calificada: Number(f.Calificada ?? 0) > 0,
+      voluntaria: Number(f.EsVoluntaria ?? 0) === 1, // cambio
+      aceptaGratis: Number(f.AceptaGratis ?? 0) === 1, // cambio: puede usar su cita gratis con este psicólogo
+      cambioPedido: texto(f.CambioPedido), // cambio: "" si no hay solicitud pendiente
       direccion: texto(f.Direccion),
+      latitud: f.Latitud == null ? null : Number(f.Latitud), // cambio: pin del consultorio
+      longitud: f.Longitud == null ? null : Number(f.Longitud),
       indicaciones: texto(f.Indicaciones),
       psicologo: {
         id: texto(f.PerfilId),
@@ -223,7 +240,7 @@ export const PagosWompiModel = {
   // ------------------------------------------------------------------
   // Preparar el pago de una cita confirmada -> URL del checkout
   // ------------------------------------------------------------------
-  async pagarCita(usuarioId: string, citaId: string): Promise<Resultado<{ url: string | null; manual: boolean; referencia: string }>> {
+  async pagarCita(usuarioId: string, citaId: string): Promise<Resultado<{ url: string | null; widget?: WidgetWompi; manual: boolean; referencia: string }>> {
     const pac = await paciente(usuarioId);
     if (!pac) return { error: "No encontramos tu perfil de paciente.", status: 404 };
     const cita = await citaDelPaciente(pac.perfilId, citaId);
@@ -286,14 +303,17 @@ export const PagosWompiModel = {
       return { url: null, manual: true, referencia };
     }
 
-    const url = await urlCheckout({ referencia, centavos: aCentavos(m.montoTotal), email: pac.email, nombre: pac.nombre });
-    return { url, manual: false, referencia };
+    const datosPago = { referencia, centavos: aCentavos(m.montoTotal), email: pac.email, nombre: pac.nombre };
+    const url = await urlCheckout(datosPago);
+    // cambio: datos para abrir el pago como ventana emergente (widget de Wompi)
+    const widget = await datosWidget(datosPago);
+    return { url, widget, manual: false, referencia };
   },
 
   // ------------------------------------------------------------------
   // Preparar la compra de un paquete -> URL del checkout
   // ------------------------------------------------------------------
-  async comprarPlan(usuarioId: string, planId: string): Promise<Resultado<{ url: string | null; manual: boolean; referencia: string }>> {
+  async comprarPlan(usuarioId: string, planId: string): Promise<Resultado<{ url: string | null; widget?: WidgetWompi; manual: boolean; referencia: string }>> {
     const pac = await paciente(usuarioId);
     if (!pac) return { error: "No encontramos tu perfil de paciente.", status: 404 };
     const [plan] = await conexion.query(
@@ -344,8 +364,11 @@ export const PagosWompiModel = {
       return { url: null, manual: true, referencia };
     }
 
-    const url = await urlCheckout({ referencia, centavos: aCentavos(precio), email: pac.email, nombre: pac.nombre });
-    return { url, manual: false, referencia };
+    const datosPago = { referencia, centavos: aCentavos(precio), email: pac.email, nombre: pac.nombre };
+    const url = await urlCheckout(datosPago);
+    // cambio: datos para abrir el pago como ventana emergente (widget de Wompi)
+    const widget = await datosWidget(datosPago);
+    return { url, widget, manual: false, referencia };
   },
 
   // ------------------------------------------------------------------
@@ -404,6 +427,23 @@ export const PagosWompiModel = {
             "Pago recibido",
             `${texto(p.Paciente) || "Tu paciente"} pagó la cita del ${texto(p.FechaHora)}.`,
           );
+          // cambio: también se le avisa al administrador (campanita + correo)
+          avisarAdmins(
+            "Pago recibido por Wompi",
+            `${texto(p.Paciente) || "Un paciente"} pagó con Wompi la cita con ${texto(p.Psicologo)} (${texto(p.FechaHora)}) por $${Number(p.MontoTotal).toLocaleString("es-CO")}.`,
+            "/Administrador/pagospacientes",
+            {
+              boton: "Ver pagos",
+              detalles: [
+                ["Paciente", texto(p.Paciente)],
+                ["Concepto", `Cita con ${texto(p.Psicologo)}`],
+                ["Fecha de la cita", texto(p.FechaHora)],
+                ["Valor", `$${Number(p.MontoTotal).toLocaleString("es-CO")}`],
+                ["Método", metodoNombre ?? texto(tx.payment_method_type)],
+                ["Referencia", tx.reference],
+              ],
+            },
+          );
         }
       } else if (estado === "Rechazado") {
         await conexion.execute(
@@ -434,6 +474,30 @@ export const PagosWompiModel = {
 
       if (estado === "Aprobado") {
         const dias = Number(cp.DuracionDias ?? 0);
+        // cambio: aviso al administrador cuando se paga un paquete con Wompi
+        const [quien] = await conexion.query(
+          `SELECT u.NombreCompleto FROM perfilpaciente pp JOIN usuarios u ON u.UsuarioId = pp.UsuarioId
+           WHERE pp.PerfiluId = ? LIMIT 1`,
+          [cp.PacienteId],
+        ).catch(() => []) as Fila[];
+        const nombrePac = texto(quien?.NombreCompleto) || "Un paciente";
+        if (texto(cp.Estado) !== "Activo") {
+          avisarAdmins(
+            "Pago recibido por Wompi",
+            `${nombrePac} pagó con Wompi el paquete ${texto(cp.Nombre)} por $${Number(cp.Precio).toLocaleString("es-CO")}.`,
+            "/Administrador/pagospacientes",
+            {
+              boton: "Ver pagos",
+              detalles: [
+                ["Paciente", nombrePac],
+                ["Concepto", `Paquete ${texto(cp.Nombre)}`],
+                ["Valor", `$${Number(cp.Precio).toLocaleString("es-CO")}`],
+                ["Método", metodoNombre ?? texto(tx.payment_method_type)],
+                ["Referencia", tx.reference],
+              ],
+            },
+          );
+        }
         await conexion.execute(
           `UPDATE comprasplanes
            SET Estado = 'Activo', FechaPago = NOW(), TransaccionId = ?, MetodoPago = ?,

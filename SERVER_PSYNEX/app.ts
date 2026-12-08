@@ -9,11 +9,6 @@ import usuarioRoutes from "./Routes/Administrador/UsuarioRoutes.ts";
 import CuestionariosRouter from "./Routes/Administrador/CuestionariosRoutes.ts";
 import EstadisticasRoutes from "./Routes/Administrador/EstadisticasRoutes.ts";
 import CitasRouter from "./Routes/Administrador/CitasRoutes.ts";
-import { PerfilEmpresaRouter  } from "./Routes/Empresa/perfilRouter.ts";
-import ofertaLaboralRouter from "./Routes/Empresa/ofertaRouter.ts";
-import postulacionRouter from "./Routes/Empresa/postulacionesRouter.ts";
-import favoritoRouter from "./Routes/Empresa/favoritosRouter.ts";
-import { NotificacionRouter } from "./Routes/Empresa/notificacionesRouter.ts";
 import PsicologosRouter from "./Routes/Administrador/PsicologosRoutes.ts";
 import EmpresasRouter from "./Routes/Administrador/EmpresasRoutes.ts";
 import BlogRouter from "./Routes/Administrador/BlogRoutes.ts";
@@ -59,6 +54,28 @@ import PostulacionesEmpresaRoutes from "./Routes/Empresa/PostulacionesEmpresaRou
 import PagosWompiRoutes from "./Routes/Pagos/PagosWompiRoutes.ts";
 // ----------------------- Administrador: campanita de tareas pendientes (cambio: nuevo) -----------------------
 import PendientesAdminRoutes from "./Routes/Administrador/PendientesAdminRoutes.ts";
+// ----------------------- Entrevistas empresa <-> psicólogo (cambio: nuevo) -----------------------
+import EntrevistasRoutes from "./Routes/Entrevistas/EntrevistasRoutes.ts";
+// Eliminar (empresa) y retirar (psicólogo) postulaciones (cambio: nuevo)
+import GestionPostulacionesRoutes from "./Routes/Postulaciones/GestionPostulacionesRoutes.ts";
+// Reagendar citas (cambio: nuevo)
+import ReagendarRoutes from "./Routes/Citas/ReagendarRoutes.ts";
+// Color y modo oscuro guardados en el perfil (cambio: nuevo)
+import TemaRoutes from "./Routes/Ajustes/TemaRoutes.ts";
+// Fondo solidario (cambio: nuevo)
+import FondoRoutes from "./Routes/Fondo/FondoRoutes.ts";
+// Citas voluntarias (cambio: nuevo)
+import VoluntariadoRoutes from "./Routes/Voluntariado/VoluntariadoRoutes.ts";
+// Cuenta: cambiar contraseña y desactivar (cambio: nuevo)
+import CuentaRoutes from "./Routes/Cuenta/CuentaRoutes.ts";
+// El paciente pide cambiar la fecha de su cita (cambio: nuevo)
+import SolicitudReagendarRoutes from "./Routes/Citas/SolicitudReagendarRoutes.ts";
+// Moderar reseñas (cambio: nuevo)
+import ResenasRoutes from "./Routes/Administrador/ResenasRoutes.ts";
+// Citas solidarias (cambio: nuevo)
+import SolidariaRoutes from "./Routes/Solidaria/SolidariaRoutes.ts";
+// PQRS (cambio: nuevo)
+import PqrsRoutes from "./Routes/Pqrs/PqrsRoutes.ts";
 
 const PUERTO = Number(Deno.env.get("PORT") ?? 8001);
 const FRONTEND_URL = Deno.env.get("FRONTEND_URL") ?? "http://localhost:4321";
@@ -71,6 +88,14 @@ app.use(oakCors({
     origin: FRONTEND_URL,  // el origen de tu frontend (Astro), desde el .env
     credentials: true,     // necesario para que viajen las cookies
 }));
+
+// cambio: cabeceras de seguridad en todas las respuestas del API
+app.use(async (ctx, next) => {
+  await next();
+  ctx.response.headers.set("X-Content-Type-Options", "nosniff");   // el navegador no adivina tipos de archivo
+  ctx.response.headers.set("X-Frame-Options", "DENY");             // nadie puede meter el API en un iframe
+  ctx.response.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+});
 
 // Manejo de errores global: si algo lanza una excepción, responde 500 en JSON
 // en vez de dejar la petición colgada.
@@ -119,12 +144,31 @@ const routes = [
     PagosWompiRoutes,
     // Administrador: tareas pendientes para su campanita (cambio: nuevo)
     PendientesAdminRoutes,
-    // Empresa (rutas que subió main)
-    PerfilEmpresaRouter,
-    ofertaLaboralRouter,
-    postulacionRouter,
-    NotificacionRouter,
-    favoritoRouter,
+    // Entrevistas de empresa a psicólogo y calificación de la empresa (cambio: nuevo)
+    EntrevistasRoutes,
+    // Eliminar / retirar postulaciones (cambio: nuevo)
+    GestionPostulacionesRoutes,
+    // Reagendar citas (cambio: nuevo)
+    ReagendarRoutes,
+    // Color y modo oscuro del usuario (cambio: nuevo)
+    TemaRoutes,
+    // Fondo solidario (cambio: nuevo)
+    FondoRoutes,
+    // Citas voluntarias (cambio: nuevo)
+    VoluntariadoRoutes,
+    // Cuenta: cambiar contraseña y desactivar (cambio: nuevo)
+    CuentaRoutes,
+    // El paciente pide cambiar la fecha de su cita (cambio: nuevo)
+    SolicitudReagendarRoutes,
+    // Moderar reseñas (cambio: nuevo)
+    ResenasRoutes,
+    // Citas solidarias (cambio: nuevo)
+    SolidariaRoutes,
+    // PQRS (cambio: nuevo)
+    PqrsRoutes,
+    // cambio: se eliminaron las rutas antiguas de empresa (/api/perfilempresa, /api/ofertas,
+    // /api/postulaciones, /api/favoritos, /notificaciones). Ninguna vista las usaba:
+    // la empresa trabaja con /api/empresa/... (empresa.e).
 ];
 routes.forEach((router) => {
   app.use(router.routes());
