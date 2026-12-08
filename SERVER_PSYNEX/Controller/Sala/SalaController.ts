@@ -16,6 +16,7 @@ import { responderImagen } from "../../Helpers/Imagen.ts";
 import { type CitaSala, type MiembroSala, SalaModel } from "../../Model/Sala/SalaModel.ts";
 import { responderError } from "../../Helpers/Peticion.ts";
 import { decodificarDataUrl } from "../../Model/Explorar/PsicologosExplorarModel.ts";
+import { EntrevistasModel } from "../../Model/Entrevistas/EntrevistasModel.ts";
 
 // La sala abre 10 minutos antes y cierra 30 minutos después de terminar la cita
 export const MINUTOS_ANTES = 10;
@@ -42,7 +43,9 @@ export type AccesoSala =
 
 // Revisa si este usuario puede usar la sala de esta cita
 export async function accesoSala(citaId: string, usuarioId: string): Promise<AccesoSala> {
-  const cita = citaId.length >= 8 && citaId.length <= 64 ? await SalaModel.cita(citaId) : null;
+  // cambio: si no es una cita, puede ser una entrevista de empresa a psicólogo
+  const valido = citaId.length >= 8 && citaId.length <= 64;
+  const cita = valido ? (await SalaModel.cita(citaId)) ?? (await SalaModel.entrevista(citaId)) : null;
   const miembro = cita?.miembros.find((m) => m.usuarioId === usuarioId);
 
   // Nadie más puede ver que la cita existe
@@ -50,7 +53,13 @@ export async function accesoSala(citaId: string, usuarioId: string): Promise<Acc
     return { ok: false, status: 404, error: "No encontramos esta sesión." };
   }
   if (cita.modalidad.toLowerCase() !== "virtual") {
-    return { ok: false, status: 400, error: "Esta cita es presencial, no tiene sala virtual." };
+    return {
+      ok: false,
+      status: 400,
+      error: cita.tipo === "entrevista"
+        ? "Esta entrevista es presencial, no tiene sala virtual."
+        : "Esta cita es presencial, no tiene sala virtual.",
+    };
   }
 
   const abre = new Date(cita.fechaHora.getTime() - MINUTOS_ANTES * 60_000);
@@ -91,6 +100,7 @@ export const SalaController = {
       ctx.response.body = {
         ok: true,
         sala: {
+          tipo: c.tipo, // cambio: "cita" o "entrevista"
           citaId: c.citaId,
           fechaHora: c.fechaHora.toISOString(),
           duracionMinutos: c.duracionMinutos,
@@ -110,8 +120,10 @@ export const SalaController = {
             principal: m.principal,
           })),
           // Solo el psicólogo necesita el id del paciente (para guardar notas)
-          pacientePerfilId: a.soyPsicologo ? c.pacientePerfilId : null,
-          pacienteNombre: a.soyPsicologo ? c.pacienteNombre : null,
+          pacientePerfilId: a.soyPsicologo && c.tipo === "cita" ? c.pacientePerfilId : null,
+          pacienteNombre: a.soyPsicologo && c.tipo === "cita" ? c.pacienteNombre : null,
+          // cambio: notas privadas del entrevistador (solo la empresa, en entrevistas)
+          notasEmpresa: c.tipo === "entrevista" && a.yo.rol === "Empresa" ? await EntrevistasModel.notas(c.citaId) : null,
         },
       };
     } catch (e) {
@@ -144,6 +156,13 @@ export const SalaController = {
     try {
       const a = await accesoSala(ctx.params.citaId ?? "", u.id);
       if (!a.ok) return responderError(ctx, a.status, a.error);
+      // cambio: en una entrevista la que la marca como realizada es la empresa
+      if (a.cita.tipo === "entrevista") {
+        if (a.yo.rol !== "Empresa") return responderError(ctx, 403, "Solo la empresa puede terminar la entrevista.");
+        const hecho = await SalaModel.completarEntrevista(a.cita.citaId);
+        ctx.response.body = { ok: true, completada: hecho || a.cita.estado === "Completada" };
+        return;
+      }
       if (!a.soyPsicologo) return responderError(ctx, 403, "Solo el psicólogo puede terminar la cita.");
       const ok = await SalaModel.completar(a.cita.citaId);
       ctx.response.body = { ok: true, completada: ok || a.cita.estado === "Completada" };

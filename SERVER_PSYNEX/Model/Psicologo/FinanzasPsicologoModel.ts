@@ -61,6 +61,7 @@ export const FinanzasPsicologoModel = {
       `SELECT p.PagoId, p.CitaId, p.Origen, p.MontoTotal, p.PorcentajeComision,
               p.ComisionPsynex, p.MontoNeto, p.EstadoTransferencia, p.FechaPago,
               p.FechaTransferencia, c.FechaHora AS CitaFecha, c.Modalidad,
+              (p.ComprobanteTransferencia LIKE 'archivo:%') AS TieneComprobante, -- cambio
               CASE WHEN pp.EsAnonimo = 1 THEN 'Paciente anónimo'
                    ELSE COALESCE(u.NombreCompleto, 'Paciente') END AS PacienteNombre
        FROM pagos p
@@ -119,7 +120,7 @@ export const FinanzasPsicologoModel = {
   async actualizarCuenta(perfilId: string, cuentaId: string, data: ActualizarCuentaInput) {
     return await conexion.transaction(async (conn) => {
       const [actual] = (await conn.query(
-        `SELECT CuentaId FROM cuentaspsicologo WHERE CuentaId = ? AND PerfilcId = ? LIMIT 1`,
+        `SELECT CuentaId, EsPrincipal FROM cuentaspsicologo WHERE CuentaId = ? AND PerfilcId = ? LIMIT 1`,
         [cuentaId, perfilId],
       )) as Record<string, unknown>[];
       if (!actual) return false;
@@ -144,6 +145,8 @@ export const FinanzasPsicologoModel = {
       if (data.esPrincipal) {
         await conn.execute(`UPDATE cuentaspsicologo SET EsPrincipal = 0 WHERE PerfilcId = ?`, [perfilId]);
         campos.push("EsPrincipal = 1");
+        // cambio: si cambia la cuenta OFICIAL (a donde se le paga), el administrador la vuelve a verificar
+        if (Number(actual.EsPrincipal) !== 1 && !campos.includes("EstaVerificada = 0")) campos.push("EstaVerificada = 0");
       }
       if (campos.length) {
         await conn.execute(
@@ -169,7 +172,8 @@ export const FinanzasPsicologoModel = {
     );
     if (!hayPrincipal) {
       await conexion.execute(
-        `UPDATE cuentaspsicologo SET EsPrincipal = 1 WHERE PerfilcId = ? ORDER BY CreadoEn DESC LIMIT 1`,
+        // cambio: la que pasa a ser oficial queda sin verificar (el administrador la revisa)
+        `UPDATE cuentaspsicologo SET EsPrincipal = 1, EstaVerificada = 0 WHERE PerfilcId = ? ORDER BY CreadoEn DESC LIMIT 1`,
         [perfilId],
       );
     }

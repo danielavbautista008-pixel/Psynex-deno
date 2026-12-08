@@ -11,6 +11,8 @@ const soloPsicologo = [requireAuth, requiereRol("Psicologo"), requierePerfilPsic
 // Pacientes y su historial
 router.get("/pacientes", ...soloPsicologo, PacientesPsicologoController.listar);
 router.get("/pacientes/:pacienteId", ...soloPsicologo, PacientesPsicologoController.historial);
+// cambio: diario de ánimo compartido por el paciente (solo lo que él decidió compartir)
+router.get("/pacientes/:pacienteId/diario", ...soloPsicologo, PacientesPsicologoController.diario);
 
 // Notas de sesión (privadas del psicólogo)
 router.get("/pacientes/:pacienteId/notas", ...soloPsicologo, PacientesPsicologoController.listarNotas);

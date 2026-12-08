@@ -6,7 +6,13 @@ export const actualizarPerfilSchema = z.object({
   modalidad: z.enum(["Virtual", "Presencial", "Ambas"]).optional(),
   tipoServicio: z.enum(["Pago", "Voluntario"]).optional(),
   precioPorHora: z.coerce.number().min(0, "El precio no puede ser negativo").max(10_000_000).optional(),
+  // cambio: precios por tipo de cita (null = el mismo de la individual)
+  precioPareja: z.coerce.number().min(0, "El precio no puede ser negativo").max(10_000_000).nullable().optional(),
+  precioFamiliar: z.coerce.number().min(0, "El precio no puede ser negativo").max(10_000_000).nullable().optional(),
   direccion: z.string().trim().max(300).optional(),
+  // cambio: pin del consultorio en el mapa (null = sin ubicación)
+  latitud: z.coerce.number().min(-90).max(90).nullable().optional(),
+  longitud: z.coerce.number().min(-180).max(180).nullable().optional(),
   telefono: z.union([z.literal(""), z.string().trim().regex(/^\d{7,15}$/, "Teléfono no válido")]).optional(),
   servicioVoluntario: z.boolean().optional(),
 });

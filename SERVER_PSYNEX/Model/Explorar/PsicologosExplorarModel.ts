@@ -59,7 +59,8 @@ const primerNombre = (nombre: unknown) => String(nombre ?? "Paciente").trim().sp
 // Columnas comunes del listado y del perfil
 const SELECT_PSICOLOGO = `
   SELECT p.PerfilId, u.NombreCompleto, p.Biografia, p.Modalidad, p.TipoServicio,
-         p.PrecioPorHora, p.ServicioVoluntario, p.Direccion,
+         p.PrecioPorHora, p.PrecioPareja, p.PrecioFamiliar, p.ServicioVoluntario, p.Direccion, -- cambio: + precios por tipo
+         p.Latitud, p.Longitud, -- cambio: pin del consultorio
          (p.Foto IS NOT NULL AND p.Foto LIKE 'data:image/%') AS TieneFoto,
          -- cambio: "versión" de la foto (cambia cuando cambia la foto); va en la URL
          -- para que el navegador no muestre la foto vieja guardada en su caché
@@ -102,6 +103,9 @@ function armarPsicologo(f: Fila, especialidades: string[]) {
     calificacion: f.Calificacion === null || f.Calificacion === undefined ? null : Number(f.Calificacion),
     totalResenas: Number(f.TotalResenas ?? 0),
     precio,
+    // cambio: precios por tipo de cita (si no los puso, valen lo mismo que la individual)
+    precioPareja: Number(f.PrecioPareja ?? 0) > 0 ? Number(f.PrecioPareja) : precio,
+    precioFamiliar: Number(f.PrecioFamiliar ?? 0) > 0 ? Number(f.PrecioFamiliar) : precio,
     voluntario: Number(f.ServicioVoluntario ?? 0) === 1 || String(f.TipoServicio) === "Voluntario",
     duracionMinutos: Number(f.DuracionMinutos ?? AGENDA_POR_DEFECTO.duracion),
     // La foto se pide aparte (es pesada): /api/explorar/psicologos/:id/foto
@@ -199,6 +203,10 @@ async function calcularDisponibilidad(perfilId: string, desde: string, dias: num
   return resultado;
 }
 
+// cambio: horarios libres de un psicólogo desde hoy (lo usa "Reagendar cita")
+export const horariosLibres = (perfilId: string, dias: number) =>
+  calcularDisponibilidad(perfilId, ahoraColombia().fecha, dias);
+
 // ---------------------------------------------------------------------
 export const PsicologosExplorarModel = {
 
@@ -280,6 +288,7 @@ export const PsicologosExplorarModel = {
        LEFT JOIN perfilpaciente pp ON pp.PerfiluId = cc.PacienteId
        LEFT JOIN usuarios u ON u.UsuarioId = pp.UsuarioId
        WHERE c.PsicologoId = ? AND cc.Comentario IS NOT NULL AND TRIM(cc.Comentario) <> ''
+         AND cc.ComentarioOculto = 0 -- cambio: el administrador puede ocultar comentarios ofensivos
        ORDER BY cc.CreadoEn DESC
        LIMIT 10`,
       [perfilId],
@@ -302,6 +311,9 @@ export const PsicologosExplorarModel = {
     return {
       ...armarPsicologo(fila, especialidades.get(perfilId) ?? []),
       direccion: String(fila.Direccion ?? ""),
+      // cambio: pin del consultorio (null si no lo ha puesto)
+      latitud: fila.Latitud == null ? null : Number(fila.Latitud),
+      longitud: fila.Longitud == null ? null : Number(fila.Longitud),
       estudios,
       experiencia,
       resenas,

@@ -26,6 +26,12 @@ router.post("/psicologos/:id/citas", requireAuth, requiereRol("Paciente"), Psico
 // Reseñas: solo pacientes con sesión que ya tuvieron una cita con el psicólogo
 router.get("/psicologos/:id/mi-resena", requireAuth, requiereRol("Paciente"), PsicologosExplorarController.estadoResena);
 router.post("/psicologos/:id/resenas", requireAuth, requiereRol("Paciente"), PsicologosExplorarController.crearResena);
+// cambio: consentimiento informado (¿ya lo aceptó con este psicólogo?)
+router.get("/psicologos/:id/consentimiento", requireAuth, requiereRol("Paciente"), PsicologosExplorarController.consentimiento);
+// cambio: lista de espera
+router.get("/psicologos/:id/lista-espera", requireAuth, requiereRol("Paciente"), PsicologosExplorarController.listaEspera);
+router.post("/psicologos/:id/lista-espera", requireAuth, requiereRol("Paciente"), PsicologosExplorarController.listaEspera);
+router.delete("/psicologos/:id/lista-espera", requireAuth, requiereRol("Paciente"), PsicologosExplorarController.listaEspera);
 
 // Ofertas laborales (para postularse se usa /api/psicologo/ofertas/:id/postular)
 router.get("/ofertas", sesionOpcional, OfertasExplorarController.listar);

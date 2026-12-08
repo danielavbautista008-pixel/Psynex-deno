@@ -211,7 +211,8 @@ export const PanelEmpresaModel = {
         texto(p.UsuarioId),
         estado === "Aceptado" ? "¡Tu postulación fue aceptada!" : "Tu postulación fue revisada",
         estado === "Aceptado"
-          ? `${emp.nombre} aceptó tu postulación a "${texto(p.Titulo)}". Pronto se comunicarán contigo.`
+          // cambio: se le dice cuál es el siguiente paso
+          ? `${emp.nombre} aceptó tu postulación a "${texto(p.Titulo)}". Siguiente paso: la empresa te agendará una entrevista (virtual o presencial); te avisaremos con la fecha.`
           : `${emp.nombre} revisó tu postulación a "${texto(p.Titulo)}" y en esta ocasión siguió con otro perfil.`,
       );
     }
