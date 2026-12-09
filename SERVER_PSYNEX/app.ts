@@ -80,7 +80,11 @@ import PqrsRoutes from "./Routes/Pqrs/PqrsRoutes.ts";
 const PUERTO = Number(Deno.env.get("PORT") ?? 8001);
 const FRONTEND_URL = Deno.env.get("FRONTEND_URL") ?? "http://localhost:4321";
 
-const app = new Application();
+// cambio (despliegue): proxy: true = confía en los encabezados X-Forwarded-* del
+// balanceador (Render) y del frontend que reenvía /api. Así Oak sabe que la
+// conexión original fue https y deja poner la cookie "secure".
+// const app = new Application();
+const app = new Application({ proxy: true });
 
 // cambio (merge con main): se deja una sola configuración de CORS con FRONTEND_URL del .env
 // (main tenía origin: "http://localhost:4321", que es el mismo valor por defecto)

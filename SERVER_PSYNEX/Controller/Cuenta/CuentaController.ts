@@ -18,6 +18,7 @@ import { limpiarFallos, minutosBloqueado, registrarFallo } from "../../Helpers/L
 import { avisarAdmins } from "../../Helpers/AvisosAdmin.ts";
 import { enviarVerificacion, leerTokenVerificacion } from "../../Helpers/VerificarCorreo.ts";
 import { ipDe } from "../../Helpers/LimiteIntentos.ts";
+import { opcionesCookie } from "../../Helpers/Cookie.ts"; // cambio (despliegue)
 
 const passwordSchema = z.object({
   actual: z.string().min(1, "Escribe tu contraseña actual").max(72),
@@ -188,7 +189,9 @@ export const CuentaController = {
         await conn.execute(sql, [id]);
       }
     });
-    await ctx.cookies.delete("token");
+    // cambio (despliegue): se borra con las mismas opciones con que se creó
+    // await ctx.cookies.delete("token");
+    await ctx.cookies.delete("token", opcionesCookie());
 
     avisarAdmins(
       "Cuenta eliminada",
