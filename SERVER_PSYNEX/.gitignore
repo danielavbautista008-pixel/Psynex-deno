@@ -5,3 +5,8 @@ uploads/*
 
 # cambio: archivo de pruebas con correos y claves de prueba: NO se sube
 api.rest
+
+# cambio: archivos de prueba que nunca se suben
+generarHash.ts
+probarLogin.ts
+psynex.sql

@@ -27,17 +27,16 @@ import { conexion } from "../Model/conexion.ts";
 import { avisarAdmins } from "../Helpers/AvisosAdmin.ts"; // cambio: avisos al administrador
 import { ipDe, limpiarFallos, minutosBloqueado, registrarFallo } from "../Helpers/LimiteIntentos.ts"; // cambio: bloqueo por intentos
 import { enviarVerificacion } from "../Helpers/VerificarCorreo.ts"; // cambio: verificar el correo
+import { opcionesCookie } from "../Helpers/Cookie.ts"; // cambio (despliegue)
 
 // Guarda el token en una cookie segura
 const ponerCookie = async (ctx: RouterContext<string>, userId: string) => {
     const token = await CrearToken(userId);
+    // cambio (despliegue): las opciones salen de Helpers/Cookie.ts
+    // (antes: httpOnly, sameSite "lax", path "/", secure si FRONTEND_URL es https)
     await ctx.cookies.set("token", token, {
-        httpOnly: true,   // JavaScript del navegador no puede leerla
-        sameSite: "lax",  // protege contra peticiones desde otros sitios
+        ...opcionesCookie(),
         maxAge: 60 * 60,  // dura 1 hora (en segundos), igual que el exp del token
-        path: "/",
-        // cambio: en producción (https) la cookie solo viaja cifrada
-        secure: (Deno.env.get("FRONTEND_URL") ?? "").startsWith("https://"),
     });
 };
 
@@ -125,7 +124,9 @@ export const login = async (ctx: RouterContext<string>) => {
 };
 
 export const logout = async (ctx: RouterContext<string>) => {  //logout: Elimina la cookie del token enviando la orden al navegador.
-    await ctx.cookies.delete("token");
+    // cambio (despliegue): se borra con las mismas opciones con que se creó
+    // await ctx.cookies.delete("token");
+    await ctx.cookies.delete("token", opcionesCookie());
     ctx.response.body = { mensaje: "Sesión cerrada" };
 };
 
