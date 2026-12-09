@@ -21,5 +21,9 @@ export function opcionesCookie() {
         sameSite,
         path: "/",
         secure: https,
+        // cambio (despliegue): en Render la conexión https la termina el balanceador y
+        // el backend recibe http por dentro. Sin esto Oak se niega a poner la cookie
+        // "secure" y el login responde "Error interno del servidor".
+        ignoreInsecure: true,
     };
 }
